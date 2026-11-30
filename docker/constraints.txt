@@ -17,7 +17,7 @@ evo==1.38.1
 # Common deps that drift across apt+pip and have conflicted with ROS / OpenCV / evo.
 matplotlib==3.11.2
 pillow==13.0.0
-PyYAML==6.0.3
+PyYAML==6.0.4
 packaging==26.3
 protobuf==7.36.2
 flatbuffers==25.12.19
@@ -28,7 +28,7 @@ SciPy==1.11.4
 # NVIDIA CUDA/cuDNN pip wheels (onnxruntime-gpu CUDA 13 stack).
 # Frozen from `pip freeze` inside opendronelab-dev:phase5-clean (2026-11-09).
 # Edit only — do not rebuild the image in this change.
-nvidia-cublas==13.10.0.20
+nvidia-cublas==13.10.1.6
 nvidia-cuda-nvrtc==13.5.37
 nvidia-cuda-runtime==13.5.37
 nvidia-cudnn-cu13==9.28.1.4
