@@ -79,15 +79,77 @@ def _module_file(mod: str, start: Path) -> Path | None:
     return None
 
 
+def _optional_import_try(node: ast.Try) -> bool:
+    """True if this try is catching ImportError / ModuleNotFoundError."""
+    for handler in node.handlers:
+        typ = handler.type
+        if typ is None:
+            return True
+        ids = []
+        if isinstance(typ, ast.Name):
+            ids = [typ.id]
+        elif isinstance(typ, ast.Tuple):
+            ids = [e.id for e in typ.elts if isinstance(e, ast.Name)]
+        if set(ids) & {'ImportError', 'ModuleNotFoundError', 'Exception', 'BaseException'}:
+            return True
+    return False
+
+
+def _add_import(names: set[str], node: ast.AST) -> None:
+    if isinstance(node, ast.Import):
+        for alias in node.names:
+            names.add(alias.name)
+    elif isinstance(node, ast.ImportFrom):
+        base = node.module or ''
+        if not base and node.level:
+            return
+        # The module listed in "from X import Y" is executed; Y may also be
+        # a submodule (from pkg import sub).
+        if base:
+            names.add(base)
+        if node.names and any(a.name == '*' for a in node.names):
+            return
+        for alias in node.names:
+            names.add(f'{base}.{alias.name}' if base else alias.name)
+
+
 def _imported_modules(path: Path) -> set[str]:
+    """Module-level imports only; optional try/ImportError deps are skipped.
+
+    localization_metrics (and similar) import rclpy inside a try/except
+    ImportError so unit tests can use the pure-numpy helpers in CI. Nested
+    function imports are also ignored: they are not executed at collection.
+    """
     tree = ast.parse(path.read_text(), filename=str(path))
     names: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                names.add(alias.name)
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            names.add(node.module)
+
+    def visit(body: list[ast.stmt], skip_optional: bool = False) -> None:
+        for node in body:
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                if not skip_optional:
+                    _add_import(names, node)
+            elif isinstance(node, ast.Try):
+                optional = _optional_import_try(node)
+                visit(node.body, skip_optional=skip_optional or optional)
+                for handler in node.handlers:
+                    visit(handler.body, skip_optional)
+                visit(node.orelse, skip_optional)
+                visit(node.finalbody, skip_optional)
+            elif isinstance(node, ast.If):
+                visit(node.body, skip_optional)
+                visit(node.orelse, skip_optional)
+            elif isinstance(node, (ast.With, ast.AsyncWith)):
+                visit(node.body, skip_optional)
+            elif isinstance(node, ast.ClassDef):
+                # Class-body imports still run at import time; methods do not.
+                for item in node.body:
+                    if isinstance(item, (ast.Import, ast.ImportFrom)):
+                        if not skip_optional:
+                            _add_import(names, item)
+                    elif isinstance(item, ast.Try):
+                        visit([item], skip_optional)
+
+    visit(tree.body)
     return names
 
 
