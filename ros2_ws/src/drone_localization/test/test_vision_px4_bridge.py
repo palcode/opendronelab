@@ -17,6 +17,7 @@ from drone_localization.vision_px4_bridge import (
     quat_rotate,
     rotate_yaw_xy,
     wrap_pi,
+    yaw_rate_allows_align,
 )
 
 
@@ -202,6 +203,7 @@ def _run_bridge_once(q, v_body):
         node._px4_pos = (0.0, 0.0, 0.0)
         node._px4_xy_valid = node._px4_z_valid = True
         node._px4_heading = enu_yaw_to_ned_yaw(yaw_from_quat(*q))
+        node._px4_yaw_rate = 0.0  # still; freeze would fail closed otherwise
         msg = Odometry()
         o = msg.pose.pose.orientation
         o.x, o.y, o.z, o.w = q
@@ -229,3 +231,65 @@ def test_node_bad_quaternion_publishes_no_velocity():
     out, VehicleOdometry = _run_bridge_once((0.0, 0.0, 0.0, 0.0), (2.0, 0.0, 0.0))
     assert out.velocity_frame == VehicleOdometry.VELOCITY_FRAME_UNKNOWN
     assert all(math.isnan(float(c)) for c in out.velocity)
+
+
+def test_yaw_rate_allows_align_default_threshold():
+    max_rate = math.radians(5.0)
+    assert yaw_rate_allows_align(0.0, max_rate)
+    assert yaw_rate_allows_align(math.radians(4.9), max_rate)
+    assert yaw_rate_allows_align(-math.radians(4.9), max_rate)
+    assert yaw_rate_allows_align(math.radians(5.0), max_rate)
+    assert not yaw_rate_allows_align(math.radians(5.1), max_rate)
+    assert not yaw_rate_allows_align(-math.radians(90.0), max_rate)
+
+
+def test_yaw_rate_allows_align_fails_closed_without_rate():
+    max_rate = math.radians(5.0)
+    assert not yaw_rate_allows_align(None, max_rate)
+    assert not yaw_rate_allows_align(float('nan'), max_rate)
+    assert not yaw_rate_allows_align(float('inf'), max_rate)
+
+
+def test_yaw_rate_allows_align_negative_threshold_disables_freeze():
+    assert yaw_rate_allows_align(None, -1.0)
+    assert yaw_rate_allows_align(float('nan'), -0.1)
+    assert yaw_rate_allows_align(math.radians(180.0), -1.0)
+
+
+def test_node_holds_yaw_alignment_when_yawing():
+    """First yaw take is refused while |yaw rate| is above the default 5 deg/s."""
+    q = _q_yaw(0.0)
+    rclpy = pytest.importorskip('rclpy')
+    from nav_msgs.msg import Odometry
+    from drone_localization.vision_px4_bridge import VisionPx4Bridge
+
+    ctx_owner = not rclpy.ok()
+    if ctx_owner:
+        rclpy.init()
+    node = VisionPx4Bridge()
+    try:
+        sent = []
+        node._pub = type('P', (), {'publish': lambda self, m: sent.append(m)})()
+        node._gate_on = False
+        node._px4_ts_us = 1_000_000
+        node._px4_pos = (0.0, 0.0, 0.0)
+        node._px4_xy_valid = node._px4_z_valid = True
+        node._px4_heading = 0.0
+        node._px4_yaw_rate = math.radians(20.0)
+        msg = Odometry()
+        o = msg.pose.pose.orientation
+        o.x, o.y, o.z, o.w = q
+        msg.header.stamp.sec, msg.header.stamp.nanosec = 1, 0
+        node._on_odom(msg)
+        assert sent == []
+        assert node._yaw_off is None
+        # Same pose, newer stamp, now still: alignment is taken and published.
+        node._px4_yaw_rate = 0.0
+        msg.header.stamp.nanosec = 1_000_000
+        node._on_odom(msg)
+        assert len(sent) == 1
+        assert node._yaw_off is not None
+    finally:
+        node.destroy_node()
+        if ctx_owner:
+            rclpy.shutdown()

@@ -17,6 +17,13 @@ North, which fights GPS and destabilizes OFFBOARD. This bridge:
 1. Converts Z-up → Z-down with the ENU-like axis swap (y, x, -z).
 2. Estimates a constant yaw + translation that aligns that frame to PX4 local
    NED using vehicle_local_position (heading + position) before first publish.
+   A new yaw take (the first one, or after an OV jump clears the alignment)
+   is allowed only when the PX4 yaw rate — d(heading)/dt from
+   vehicle_local_position — is at or below align_max_yaw_rate_deg_s
+   (default 5 deg/s). Missing or non-finite yaw rate fails closed. A
+   negative threshold disables the freeze. Once yaw is set it is kept;
+   only translation is refreshed while landed. This avoids locking in a
+   heading sample during the takeoff yaw (ODL-146).
 3. Stamps VehicleOdometry with the PX4 clock domain (from local_position),
    with timestamp_sample corrected by the OpenVINS message age on the sim clock.
 
@@ -199,6 +206,24 @@ def compute_ned_alignment(
     return yaw_off, t
 
 
+
+def yaw_rate_allows_align(
+    yaw_rate_rad_s: Optional[float],
+    max_yaw_rate_rad_s: float,
+) -> bool:
+    """Return True when a new yaw alignment may be taken or refreshed.
+
+    max_yaw_rate_rad_s < 0 disables the freeze (always allow). A missing
+    or non-finite yaw rate fails closed so a takeoff-yaw sample cannot
+    sneak through before d(heading)/dt is known.
+    """
+    if max_yaw_rate_rad_s < 0.0:
+        return True
+    if yaw_rate_rad_s is None or not math.isfinite(yaw_rate_rad_s):
+        return False
+    return abs(yaw_rate_rad_s) <= max_yaw_rate_rad_s
+
+
 def apply_ned_alignment(
     ov_ned_pos: Tuple[float, float, float],
     yaw_off: float,
@@ -319,6 +344,9 @@ class VisionPx4Bridge(Node):
         self.declare_parameter('publish_orientation', False)
         self.declare_parameter('align_reset_jump_m', 5.0)
         self.declare_parameter('align_max_abs_z', 1.5)  # only (re)align near ground
+        # New yaw take only while |d(heading)/dt| is at or below this (ODL-146).
+        # Negative disables the freeze. Units: degrees per second.
+        self.declare_parameter('align_max_yaw_rate_deg_s', 5.0)
         # When False, orientation is NaN so EKF2 should use EV_CTRL without yaw.
         # Publish gate (ODL-147, see module doc).
         self.declare_parameter('ev_gate_enable', True)
@@ -355,6 +383,9 @@ class VisionPx4Bridge(Node):
         self._pub_ori = bool(self.get_parameter('publish_orientation').value)
         self._jump_m = float(self.get_parameter('align_reset_jump_m').value)
         self._align_max_abs_z = float(self.get_parameter('align_max_abs_z').value)
+        self._align_max_yaw_rate = math.radians(
+            float(self.get_parameter('align_max_yaw_rate_deg_s').value)
+        )
         self._gate_on = bool(self.get_parameter('ev_gate_enable').value)
         self._gate = EvPublishGate(
             stop_when_landed=self.get_parameter('stop_when_landed').value,
@@ -384,6 +415,7 @@ class VisionPx4Bridge(Node):
         self._px4_ts_us: Optional[int] = None
         self._px4_pos: Optional[Tuple[float, float, float]] = None
         self._px4_heading: Optional[float] = None
+        self._px4_yaw_rate: Optional[float] = None
         self._px4_xy_valid = False
         self._px4_z_valid = False
 
@@ -419,9 +451,21 @@ class VisionPx4Bridge(Node):
 
     def _on_local_position(self, msg: VehicleLocalPosition) -> None:
         self._lp_rx_ns = self.get_clock().now().nanoseconds
-        self._px4_ts_us = int(msg.timestamp)
+        ts_us = int(msg.timestamp)
+        heading = float(msg.heading)
+        if (
+            self._px4_ts_us is not None
+            and self._px4_heading is not None
+            and ts_us > self._px4_ts_us
+            and math.isfinite(heading)
+            and math.isfinite(self._px4_heading)
+        ):
+            dt_s = (ts_us - self._px4_ts_us) * 1e-6
+            if dt_s > 0.0:
+                self._px4_yaw_rate = wrap_pi(heading - self._px4_heading) / dt_s
+        self._px4_ts_us = ts_us
         self._px4_pos = (float(msg.x), float(msg.y), float(msg.z))
-        self._px4_heading = float(msg.heading)
+        self._px4_heading = heading
         self._px4_xy_valid = bool(msg.xy_valid)
         self._px4_z_valid = bool(msg.z_valid)
 
@@ -445,6 +489,20 @@ class VisionPx4Bridge(Node):
         if abs(self._px4_pos[2]) > self._align_max_abs_z:
             return False
         if self._yaw_off is None:
+            if not yaw_rate_allows_align(
+                self._px4_yaw_rate, self._align_max_yaw_rate
+            ):
+                rate_deg = (
+                    math.nan if self._px4_yaw_rate is None
+                    else math.degrees(self._px4_yaw_rate)
+                )
+                self.get_logger().info(
+                    'Holding yaw alignment until |yaw rate| '
+                    f'{rate_deg:.1f} deg/s is at or below '
+                    f'{math.degrees(self._align_max_yaw_rate):.1f} deg/s',
+                    throttle_duration_sec=2.0,
+                )
+                return False
             yaw_off, translation = compute_ned_alignment(
                 ov_ned, ov_ned_yaw, self._px4_pos, self._px4_heading
             )

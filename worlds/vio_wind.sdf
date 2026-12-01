@@ -1154,6 +1154,17 @@
       <linear_velocity>5.0 2.0 0</linear_velocity>
     </wind>
 
+    <!--
+      Magnetic field in tesla, ENU (x east, y north, z up). Set to PX4's
+      geo_lookup (IGRF 22 Jan 2018, EKF2_DECL_TYPE) at this world's
+      spherical_coordinates so the simulated declination and inclination
+      match EKF2_MAG_DECL (ODL-146). At 47.397742 N, 8.545594 E that is
+      D=3.448 deg east, I=63.390 deg down, F=48301 nT; unrounded ENU
+      1.301205e-06 2.159589e-05 -4.318457e-05 T. See
+      scripts/world_magnetic_field.py.
+    -->
+    <magnetic_field>1.301e-06 2.160e-05 -4.318e-05</magnetic_field>
+
     <spherical_coordinates>
       <surface_model>EARTH_WGS84</surface_model>
       <world_frame_orientation>ENU</world_frame_orientation>

@@ -10,7 +10,14 @@ flight-certified**.
 
 ## [Unreleased]
 
+### Fixed
+
+- **World magnetic field matches PX4 geo_lookup (ODL-146).** `vio_test.sdf`, `vio_low_texture.sdf`, `vio_wind.sdf`, `detection_test.sdf` and `default.sdf` now set `<magnetic_field>` (tesla, ENU) to the PX4 IGRF 22 Jan 2018 lookup at each world's lat/lon, so simulated declination matches `EKF2_MAG_DECL` (~3.45° east at the Zurich SITL origin, ENU `1.301e-06 2.160e-05 -4.318e-05` T). The previous SDFormat default (13.67° east) and PX4 canned vector (14.62° east) left EKF2 heading ~14° off GT yaw; the vision bridge, which aligns to that heading, inherited a ~15° EV-vs-GT rotation. `scripts/world_magnetic_field.py` and `test_world_magnetic_field.py` check every first-party world against the lookup. `default.sdf` is no longer byte-identical to PX4 v1.17 (only the field changed). Flight profiles are unchanged; every scenario fingerprint changes once because the world file is hashed. Full values in `docs/localization.md`.
+
+- **Vision-bridge yaw freeze at takeoff (ODL-146).** A new yaw alignment (first take, or after an OV jump) is allowed only when `|d(heading)/dt|` from `vehicle_local_position` is at or below `align_max_yaw_rate_deg_s` (default 5 deg/s, ROS param). Missing or non-finite yaw rate fails closed; a negative threshold disables the freeze. Once yaw is set it is still kept, and translation continues to refresh while landed. This avoids locking in a heading sample during the takeoff turn (~1–1.5° residual on the EV flights).
+
 ### Added
+
 
 - **CI test-list guard.** `test_ci_test_lists.py` (run in CI and in `run-regression.sh`) fails if a headless unit test is missing from the explicit list in `.github/workflows/ci.yml`, or if any first-party unit test is missing from the harness list. `test_scoring_alignment.py` is now in the CI list. Ament copyright/flake8/pep257 stubs stay out of both lists.
 

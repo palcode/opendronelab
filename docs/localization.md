@@ -634,6 +634,26 @@ Every scenario on `vio_test` changes fingerprint once; the others do not.
 Results flown on the old `vio_test` are not comparable by fingerprint with
 results on the new one.
 
+#### World magnetic field (ODL-146, 2026-12-02)
+
+Every first-party world now sets `<magnetic_field>` to PX4's geo_lookup
+(IGRF 22 Jan 2018) at its `spherical_coordinates`, so the simulated
+declination matches `EKF2_MAG_DECL`. The Zurich-origin vector is
+`1.301e-06 2.160e-05 -4.318e-05` T (ENU; D=3.448°, I=63.390°, F=48301 nT).
+See `scripts/world_magnetic_field.py`. Flight profiles are unchanged. Every
+scenario fingerprint changes once because the world file is in the hash.
+Results flown before this change are not comparable by fingerprint.
+
+| Scenario | old scheme 3 | new scheme 3 | new scheme 2 (no profile) |
+|---|---|---|---|
+| baseline | `99cbafa43aec78105650d3670e3ff0f9862e6ad02d8d7fb1c1e504d06fc625e3` | `367fab8421b30c3e285ed88f67902f9a9048695ecadc189bba8468ee9fd2a576` | `b02cce88c5a8c879ab471b4fb823795030172dabc9f60f7c2868711c9a72bdef` |
+| low_texture | `15495987311d9a8a31298d40ba27539113d7b19380231c7956601ca5d055db7e` | `3a027c92e19238fb1a61ca3ef98edea5bbd488c6f04651a80de50f5f13aedefe` | `cbee942b578acff988610aa5b61ca17e377f6f9b775446c1e7fca47eaa5ab49c` |
+| faster_motion | `f4a0c4e7426ebfb6421202c87213ac39d1ed9c7ceaddbef4e243b6844533b9ce` | `dea05bc0ca0e7825d15fbf7820b0dbc3c362ae530a8c27fb972dfeeb3da2af9d` | `7c5f94012e9652d23c9a4afa0ab561f13570a6e32cc9bfefc550da967dc29d97` |
+| faster_motion_aggressive | `6201b05cb8875325607ced0d1e660b018d55a20962a906c8b426dcb88ef6a85f` | `f9b90df5ff01e953dd3e96176fd911f66d0842ea445a68b216bd4c172c5d9536` | `7c5f94012e9652d23c9a4afa0ab561f13570a6e32cc9bfefc550da967dc29d97` (same as faster_motion) |
+| wind | `0edd3c3d47d087d1dd60c8d860dd2ae5f31b2227e8d7e5560a301911415fcb74` | `11e4599551c90a0e04f160998d987a5cd64b65bbc7c37ef53c452765ad9e0ef8` | `4b3992aaf86a7c18b98a95f2ba8c243ff703ce00545e3e78a3e035ad98cc66da` |
+| mc_gps | `ee58852aee627c97fcc253a3404a273b27e4eb6eb9e665d41eb861e763509c72` | `308bf2982bde872a7d7f71ec71e7cb64ef5408dfaa0ab1e596de75c8e8cca222` | `eeaf9ff6600ec0dfdf9b4c40423c82830558070cf83dfa26b36c789ae96cba4d` |
+| fw_mission | `cb0efce85c25b6559cbf8f1f921c383ed2d0bee131526b59807a28506bbd357e` | `2df2a2eb17a0aacb1e1205f0a5fb58883622e92c701161596f720a0d7c96ba36` | `d01c3251a7eebe617e1f007bd2f80db92e34457fd262b23936168107290e37df` |
+
 ### Bring-up
 
 ```bash
@@ -781,8 +801,12 @@ time domain.
 (and optionally velocity), and sets `timestamp` / `timestamp_sample` from the
 PX4 clock minus OV message age on the sim clock. Re-aligns if OV jumps by
 `align_reset_jump_m` (default 5 m), but only while `|z_ned| < align_max_abs_z`
-(default 1.5 m) so post-land OV divergence cannot yank EKF2. Default
-`EKF2_EV_CTRL` remains **0**.
+(default 1.5 m) so post-land OV divergence cannot yank EKF2. A new yaw take
+(the first one, or after an OV jump) is allowed only when
+`|d(heading)/dt|` is at or below `align_max_yaw_rate_deg_s` (default 5 deg/s);
+missing yaw rate fails closed, and a negative threshold disables the freeze
+(ODL-146). Once yaw is set it is kept; only translation is refreshed while
+landed. Default `EKF2_EV_CTRL` remains **0**.
 
 **Velocity frame:** the OpenVINS `odomimu` twist is in the IMU (body) frame.
 The bridge rotates it into the OV world frame with the odometry orientation,

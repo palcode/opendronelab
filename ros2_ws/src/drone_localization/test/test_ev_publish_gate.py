@@ -161,6 +161,7 @@ def test_node_stops_on_ground_and_resumes_in_air():
         node._px4_pos = (0.0, 0.0, 0.0)
         node._px4_xy_valid = node._px4_z_valid = True
         node._px4_heading = 0.0
+        node._px4_yaw_rate = 0.0
         node._lp_rx_ns = node.get_clock().now().nanoseconds
         k = [0]
 

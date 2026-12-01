@@ -136,6 +136,7 @@ pytest -q \
   ros2_ws/src/drone_localization/test/test_ev_publish_gate.py \
   ros2_ws/src/drone_localization/test/test_airframe_registry.py \
   ros2_ws/src/drone_localization/test/test_ci_test_lists.py \
+  ros2_ws/src/drone_localization/test/test_world_magnetic_field.py \
   ros2_ws/src/drone_telemetry/test/test_quaternion.py
 ' | tee "${REPORT_HOST}/pytest.txt"
     PY_EC=${PIPESTATUS[0]}

@@ -475,10 +475,12 @@ Approved by Pallab 2026-11-13 ~20:34 Asia/Calcutta: stock `gz_rc_cessna`
 opt-in (`SKIP_PYTEST=1 SCENARIOS=fw_mission ./scripts/run-regression.sh`).
 No image rebuild, no PX4 source edits.
 
-- **World:** `worlds/default.sdf` is the stock PX4 v1.17 `default` world,
-  vendored byte-identical (sha256 `457a363a…`) so `WORLD=default` works with
-  `launch-sitl.sh` and the scenario is fingerprinted. 500×500 m visual plane,
-  infinite collision plane. `vio_test` (100 m) is too small for a plane.
+- **World:** `worlds/default.sdf` is the stock PX4 v1.17 `default` world
+  with the magnetic field set to PX4's geo_lookup at the world's lat/lon
+  (ODL-146; no longer byte-identical, sha256 `8244ab56…`). `WORLD=default`
+  works with `launch-sitl.sh` and the scenario is fingerprinted. 500×500 m
+  visual plane, infinite collision plane. `vio_test` (100 m) is too small
+  for a plane.
 - **Flight:** `scripts/fw_mission.py` (pymavlink in the image, MAVLink UDP
   14540 inside `odl-sim`; QGC stays on 14550). It sets `FW_LND_USETER=0`,
   uploads 9 items, switches to AUTO.MISSION and arms: runway takeoff east to

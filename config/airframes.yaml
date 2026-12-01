@@ -86,7 +86,8 @@ scenarios:
     # Phase B: stock gz_rc_cessna, GPS only, programmatic PX4 Auto Mission
     # (scripts/fw_mission.py: runway takeoff, racetrack, 20 s loiter,
     # DO_LAND_START + glide-slope landing, auto-disarm). Vendored stock
-    # world worlds/default.sdf (500x500 m, byte-identical to PX4 v1.17).
+    # world worlds/default.sdf (500x500 m, PX4 v1.17 default with the
+    # magnetic_field corrected to the PX4 geo_lookup at its lat/lon, ODL-146).
     # EKF2 vs GT only; non_gating until calibrated.
     airframe: gz_rc_cessna
     world: default
