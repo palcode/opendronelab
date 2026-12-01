@@ -1,4 +1,13 @@
 # OpenDroneLab SITL regression gates (VIO shadow; EKF2_EV_CTRL=0).
+#
+# scoring_version these numeric gates are valid under. Gates were set
+# under v1 alignment; a 46-run re-score under v2 (2026-11-24,
+# docs/localization.md) moved gated Umeyama by at most 2e-6 m with no
+# verdict change and no gate crossed, so they were confirmed for v2
+# without recalibration (2026-11-25). judge-regression.py warns on a
+# mismatch.
+scoring_version: 2
+#
 # Recalibrated 2026-11-09 Asia/Calcutta from 3× GZ_SEED=1234 flights per
 # scenario (threshold_cal_20261109). Per metric:
 #   gate = round_up(max(mean + 3σ, 1.5 × worst)), never looser than prior gates.

@@ -515,3 +515,31 @@ def test_start_with_nothing_running_starts_ours(tmp_path):
     assert r.returncode == 0, r.stderr
     assert 'exiting' not in r.stdout
     assert 'REG_STARTED_QGC=1' in r.stdout
+
+
+def test_candidate_pids_match_comm_or_exe_not_cmdline(tmp_path):
+    """A process that only mentions QGroundControl in its cmdline is ignored."""
+    proc = tmp_path / 'proc'
+    # comm / stat say bash, cmdline mentions QGroundControl (like ev-flight.sh).
+    d = proc / '8101'
+    d.mkdir(parents=True)
+    (d / 'stat').write_text('8101 (bash) S 1 8101 8101 ' + '0 ' * 20 + '\n')
+    (d / 'comm').write_text('bash\n')
+    (d / 'cmdline').write_text('bash\0./ev-flight.sh\0QGroundControl\0')
+    # Live QGC identified by comm (stat field 2), no comm file needed.
+    _fake_qgc_pid(proc, 8102)
+    # QGC identified only by exe basename, comm is AppRun.
+    d3 = proc / '8103'
+    d3.mkdir()
+    (d3 / 'stat').write_text('8103 (AppRun) S 1 8103 8103 ' + '0 ' * 20 + '\n')
+    (d3 / 'comm').write_text('AppRun\n')
+    exe_dir = tmp_path / 'img' / 'usr' / 'bin'
+    exe_dir.mkdir(parents=True)
+    (exe_dir / 'QGroundControl').write_text('')
+    (d3 / 'exe').symlink_to(exe_dir / 'QGroundControl')
+    r = _run_helpers(proc, 'qgc_candidate_pids')
+    assert r.returncode == 0, r.stderr
+    pids = set(r.stdout.split())
+    assert '8101' not in pids
+    assert '8102' in pids
+    assert '8103' in pids

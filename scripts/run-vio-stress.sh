@@ -98,8 +98,9 @@ SOURCE_CMD='source /workspace/scripts/container-env.sh || exit 1'
 GIT_SHA="$(git -C "${REPO_DIR}" rev-parse HEAD 2>/dev/null || true)"
 GIT_DIRTY=""
 if [ -n "${GIT_SHA}" ]; then
-    if GIT_STATUS="$(git -C "${REPO_DIR}" status --porcelain --untracked-files=no 2>/dev/null)"; then
-        if [ -n "${GIT_STATUS}" ]; then GIT_DIRTY=1; else GIT_DIRTY=0; fi
+    if GIT_STATUS="$(git -C "${REPO_DIR}" status --porcelain --untracked-files=no 2>/dev/null)" \
+        && GIT_UNTRACKED="$(git -C "${REPO_DIR}" status --porcelain --untracked-files=all -- ros2_ws/src scripts 2>/dev/null)"; then
+        if [ -n "${GIT_STATUS}" ] || [ -n "${GIT_UNTRACKED}" ]; then GIT_DIRTY=1; else GIT_DIRTY=0; fi
     fi
 fi
 

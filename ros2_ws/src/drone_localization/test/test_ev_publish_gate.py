@@ -27,7 +27,7 @@ def test_publishes_after_resume_window_when_airborne_and_healthy():
     g = EvPublishGate(resume_healthy_s=1.0)
     r = _run(g, 0.0, 0.9)
     assert not any(p for p, _, _ in r)
-    assert r[-1][1] == 'waiting for resume_healthy_s'
+    assert r[-1][1] == 'waiting to resume'
     p, reason, resumed = g.update(1.0, **AIR)
     assert p and reason == '' and resumed
     p, _, resumed = g.update(1.05, **AIR)
@@ -46,6 +46,8 @@ def test_publishes_after_resume_window_when_airborne_and_healthy():
     (dict(position_variance=1.5), 'OV position variance'),
     (dict(position_variance=math.nan), 'OV position variance'),
     (dict(speed_mps=20.0), 'OV speed'),
+    (dict(land_state_age_s=0.9), 'no land/arming state yet'),
+    (dict(land_state_age_s=math.inf), 'no land/arming state yet'),
 ])
 def test_each_condition_stops_publishing(over, why):
     g = EvPublishGate(resume_healthy_s=0.0)
@@ -95,11 +97,26 @@ def test_disabled_checks_and_stop_when_landed_off():
     assert p and reason == ''
 
 
+def test_publish_on_ground_still_runs_health_checks():
+    """Opt-in for EV-only (GPS off): publish while landed/disarmed, keep health."""
+    g = EvPublishGate(publish_on_ground=True, resume_healthy_s=0.0)
+    for over in (dict(landed=True), dict(maybe_landed=True), dict(armed=False),
+                 dict(landed=None, armed=None)):
+        p, reason, _ = g.update(0.0, **dict(AIR, **over))
+        assert p and reason == '', over
+    p, reason, _ = g.update(0.1, **dict(AIR, landed=True, position_variance=5.0))
+    assert not p and 'OV position variance' in reason
+    p, reason, _ = g.update(0.2, **dict(AIR, armed=False, land_state_age_s=math.inf))
+    assert not p and reason == 'no land/arming state yet'
+
+
 def test_defaults_are_conservative():
     g = EvPublishGate()
     assert g.stop_when_landed
-    assert (g.max_input_gap_s, g.max_local_position_age_s, g.max_position_variance,
-            g.max_speed_mps, g.resume_healthy_s) == (0.5, 0.5, 1.0, 15.0, 1.0)
+    assert not g.publish_on_ground
+    assert (g.max_input_gap_s, g.max_local_position_age_s, g.max_land_state_age_s,
+            g.max_position_variance, g.max_speed_mps, g.resume_healthy_s) == (
+                0.5, 0.5, 0.5, 1.0, 15.0, 1.0)
     # Healthy in-air values from the 2026-11-24 EV flights pass.
     assert g.check(**dict(AIR, position_variance=0.06, speed_mps=6.5, input_gap_s=0.004)) is None
 
@@ -115,7 +132,8 @@ def test_node_wiring():
     """The node declares the gate params and gates before building the message."""
     src = (Path(__file__).resolve().parents[1] / 'drone_localization'
            / 'vision_px4_bridge.py').read_text()
-    for name in ('ev_gate_enable', 'stop_when_landed', 'max_input_gap_s',
+    for name in ('ev_gate_enable', 'stop_when_landed', 'publish_on_ground',
+             'max_input_gap_s', 'max_land_state_age_s',
                  'max_local_position_age_s', 'max_position_variance',
                  'max_speed_mps', 'resume_healthy_s'):
         assert f"declare_parameter('{name}'" in src
@@ -157,7 +175,9 @@ def test_node_stops_on_ground_and_resumes_in_air():
 
         feed(0.0)
         assert sent == []  # no land/arming state yet
+        now = node.get_clock().now().nanoseconds
         node._landed, node._maybe_landed, node._armed = True, False, True
+        node._land_rx_ns = node._status_rx_ns = now
         feed(0.5)  # OV drifting on the ground
         assert sent == []
         node._armed = False

@@ -26,6 +26,7 @@ PX4_MSGS_BRANCH="release/1.17"
 PX4_MSGS_COMMIT="86d8239e962f6939e05c3737784f60c02fa884db"
 PX4_MSGS_SRC=/data/ros2_build/deps/src/px4_msgs
 PX4_MSGS_STAMP=/data/ros2_build/deps/install/.px4_msgs_commit
+PX4_MSGS_MOVED=0
 
 # Build px4_msgs first (colcon needs packages under src/)
 echo "[INFO] Building px4_msgs dependencies..."
@@ -35,9 +36,11 @@ if [ ! -d "${PX4_MSGS_SRC}" ]; then
     if [ -d /data/ros2_build/deps/px4_msgs ] && [ ! -d /data/ros2_build/deps/src/px4_msgs ]; then
         echo "[INFO] Moving existing px4_msgs into src/ for colcon layout..."
         mv /data/ros2_build/deps/px4_msgs /data/ros2_build/deps/src/px4_msgs
+        PX4_MSGS_MOVED=1
     elif [ -d /data/ros2_deps/px4_msgs ] && [ ! -d /data/ros2_build/deps/src/px4_msgs ]; then
         echo "[INFO] Linking px4_msgs from /data/ros2_deps into src/..."
         ln -s /data/ros2_deps/px4_msgs /data/ros2_build/deps/src/px4_msgs
+        PX4_MSGS_MOVED=1
     else
         echo "[INFO] Cloning px4_msgs ${PX4_MSGS_BRANCH} @ ${PX4_MSGS_COMMIT}..."
         git clone -b "${PX4_MSGS_BRANCH}" --depth 1 https://github.com/PX4/px4_msgs.git \
@@ -78,6 +81,11 @@ if [ ! -f install/setup.bash ]; then
 else
     built="$(cat "${PX4_MSGS_STAMP}" 2>/dev/null || true)"
     if [ -z "${built}" ]; then
+        if [ "${PX4_MSGS_MOVED}" = "1" ]; then
+            echo "[ERROR] px4_msgs source was moved or linked into src/ on this run, but the existing install has no commit stamp." >&2
+            echo "[ERROR] Not recording the pin stamp until a successful build of this source. Remove /data/ros2_build/deps/build and /data/ros2_build/deps/install, then rerun." >&2
+            exit 1
+        fi
         # Built before the pin existed: the source is at the pin now, so
         # record it rather than force a rebuild.
         echo "[INFO] px4_msgs install has no commit stamp; recording ${PX4_MSGS_COMMIT} (source is at the pin)"

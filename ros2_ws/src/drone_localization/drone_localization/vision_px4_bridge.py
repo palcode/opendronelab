@@ -50,10 +50,20 @@ max_speed_mps. It resumes after resume_healthy_s of continuous healthy,
 airborne samples, with reset_counter bumped so EKF2 treats it as a new EV
 segment. While landed the translation is re-aligned to PX4 on every sample
 (yaw kept), so slow OV drift on the ground is absorbed before the next
-takeoff. Until land and arming state have been received nothing is
-published. A max_* value <= 0 disables that check; ev_gate_enable:=false
-restores the old always-publish behaviour. OpenVINS does not publish a
-feature/track count on odomimu, so there is no feature-count check.
+takeoff. Until land and arming state have been received, or those messages
+are older than max_land_state_age_s, nothing is published (fail closed).
+A max_* value <= 0 disables that check; ev_gate_enable:=false restores
+the old always-publish behaviour.
+
+With the default stop_when_landed:=true the gate publishes nothing until
+the vehicle is armed and airborne. In an EV-only setup (GPS off,
+EKF2_EV_CTRL fusing vision), EKF2 then has no horizontal position before
+takeoff, so arming in position or mission mode fails. publish_on_ground
+(default false, current behaviour unchanged) is the opt-in for that
+case: it publishes while disarmed or landed, but still runs every health
+check (staleness, variance, speed, and land/arming state age). OpenVINS
+does not publish a feature/track count on odomimu, so there is no
+feature-count check.
 
 Defaults come from the 2026-11-24 EV flights (ODL-116/147): in the air the
 odomimu position variance stayed below 0.06 m^2 and the speed below 6.5 m/s
@@ -78,8 +88,7 @@ from px4_msgs.msg import (
     VehicleStatus,
 )
 
-# px4_msgs release/1.17 VehicleStatus.arming_state
-ARMING_STATE_ARMED = 2
+# VehicleStatus.ARMING_STATE_ARMED is 2 in px4_msgs release/1.17.
 
 
 def enu_to_ned_position(x: float, y: float, z: float) -> Tuple[float, float, float]:
@@ -217,14 +226,18 @@ class EvPublishGate:
     """
 
     def __init__(self, stop_when_landed: bool = True,
+                 publish_on_ground: bool = False,
                  max_input_gap_s: float = 0.5,
                  max_local_position_age_s: float = 0.5,
+                 max_land_state_age_s: float = 0.5,
                  max_position_variance: float = 1.0,
                  max_speed_mps: float = 15.0,
                  resume_healthy_s: float = 1.0) -> None:
         self.stop_when_landed = bool(stop_when_landed)
+        self.publish_on_ground = bool(publish_on_ground)
         self.max_input_gap_s = float(max_input_gap_s)
         self.max_local_position_age_s = float(max_local_position_age_s)
+        self.max_land_state_age_s = float(max_land_state_age_s)
         self.max_position_variance = float(max_position_variance)
         self.max_speed_mps = float(max_speed_mps)
         self.resume_healthy_s = max(0.0, float(resume_healthy_s))
@@ -240,7 +253,7 @@ class EvPublishGate:
     def on_ground(self, landed: Optional[bool], maybe_landed: Optional[bool],
                   armed: Optional[bool]) -> Optional[str]:
         """Reason the vehicle counts as on the ground, else None."""
-        if not self.stop_when_landed:
+        if (not self.stop_when_landed) or self.publish_on_ground:
             return None
         if landed is None or armed is None:
             return 'no land/arming state yet'
@@ -255,8 +268,10 @@ class EvPublishGate:
     def check(self, *, landed: Optional[bool], maybe_landed: Optional[bool],
               armed: Optional[bool], input_gap_s: float,
               local_position_age_s: float, position_variance: float,
-              speed_mps: float) -> Optional[str]:
+              speed_mps: float, land_state_age_s: float = 0.0) -> Optional[str]:
         """First failed check, or None when the sample is publishable."""
+        if self._over(land_state_age_s, self.max_land_state_age_s):
+            return 'no land/arming state yet'
         ground = self.on_ground(landed, maybe_landed, armed)
         if ground:
             return ground
@@ -285,7 +300,7 @@ class EvPublishGate:
         if now_s - self._healthy_since >= self.resume_healthy_s:
             self.publishing = True
             return True, '', True
-        return False, 'waiting for resume_healthy_s', False
+        return False, 'waiting to resume', False
 
 
 class VisionPx4Bridge(Node):
@@ -308,8 +323,10 @@ class VisionPx4Bridge(Node):
         # Publish gate (ODL-147, see module doc).
         self.declare_parameter('ev_gate_enable', True)
         self.declare_parameter('stop_when_landed', True)
+        self.declare_parameter('publish_on_ground', False)
         self.declare_parameter('max_input_gap_s', 0.5)
         self.declare_parameter('max_local_position_age_s', 0.5)
+        self.declare_parameter('max_land_state_age_s', 0.5)
         self.declare_parameter('max_position_variance', 1.0)  # m^2
         self.declare_parameter('max_speed_mps', 15.0)
         self.declare_parameter('resume_healthy_s', 1.0)
@@ -341,8 +358,10 @@ class VisionPx4Bridge(Node):
         self._gate_on = bool(self.get_parameter('ev_gate_enable').value)
         self._gate = EvPublishGate(
             stop_when_landed=self.get_parameter('stop_when_landed').value,
+            publish_on_ground=self.get_parameter('publish_on_ground').value,
             max_input_gap_s=self.get_parameter('max_input_gap_s').value,
             max_local_position_age_s=self.get_parameter('max_local_position_age_s').value,
+            max_land_state_age_s=self.get_parameter('max_land_state_age_s').value,
             max_position_variance=self.get_parameter('max_position_variance').value,
             max_speed_mps=self.get_parameter('max_speed_mps').value,
             resume_healthy_s=self.get_parameter('resume_healthy_s').value,
@@ -351,6 +370,8 @@ class VisionPx4Bridge(Node):
         self._maybe_landed: Optional[bool] = None
         self._armed: Optional[bool] = None
         self._lp_rx_ns: Optional[int] = None
+        self._land_rx_ns: Optional[int] = None
+        self._status_rx_ns: Optional[int] = None
         self._gate_reason = ''
 
         self._reset_counter = 0
@@ -390,9 +411,11 @@ class VisionPx4Bridge(Node):
     def _on_land_detected(self, msg: VehicleLandDetected) -> None:
         self._landed = bool(msg.landed)
         self._maybe_landed = bool(msg.maybe_landed)
+        self._land_rx_ns = self.get_clock().now().nanoseconds
 
     def _on_status(self, msg: VehicleStatus) -> None:
-        self._armed = int(msg.arming_state) == ARMING_STATE_ARMED
+        self._armed = int(msg.arming_state) == VehicleStatus.ARMING_STATE_ARMED
+        self._status_rx_ns = self.get_clock().now().nanoseconds
 
     def _on_local_position(self, msg: VehicleLocalPosition) -> None:
         self._lp_rx_ns = self.get_clock().now().nanoseconds
@@ -501,18 +524,26 @@ class VisionPx4Bridge(Node):
             now_ns = self.get_clock().now().nanoseconds
             lp_age_s = (math.inf if self._lp_rx_ns is None
                         else (now_ns - self._lp_rx_ns) / 1e9)
+            if self._land_rx_ns is None or self._status_rx_ns is None:
+                land_age_s = math.inf
+            else:
+                land_age_s = max(now_ns - self._land_rx_ns,
+                                 now_ns - self._status_rx_ns) / 1e9
             publish, reason, resumed = self._gate.update(
                 now_ns / 1e9,
                 landed=self._landed, maybe_landed=self._maybe_landed,
                 armed=self._armed, input_gap_s=input_gap_s,
                 local_position_age_s=lp_age_s,
+                land_state_age_s=land_age_s,
                 position_variance=odom_position_variance(msg.pose.covariance),
                 speed_mps=math.sqrt(float(v.x) ** 2 + float(v.y) ** 2 + float(v.z) ** 2),
             )
             # Log on a change of reason, ignoring the numbers in it.
             key = re.sub(r'[0-9.]+', '#', reason)
             if key != self._gate_reason:
-                if reason:
+                if reason == 'waiting to resume':
+                    self.get_logger().info('EV publish waiting to resume')
+                elif reason:
                     self.get_logger().warn(f'EV publish stopped: {reason}')
                 self._gate_reason = key
             if not publish:

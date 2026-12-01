@@ -531,26 +531,55 @@ stop_our_qgc() {
 # signals a process.
 QGC_EXIT_WAIT_S="${QGC_EXIT_WAIT_S:-20}"
 
-# pids whose cmdline or comm mentions QGroundControl (what the old
-# `pgrep -af QGroundControl` check matched). A fake QGC_PROC_ROOT is scanned.
+# pids whose comm or exe basename is QGroundControl, not the whole
+# cmdline (`pgrep -f` would also match a script whose args mention it).
+# Kernel comm is at most 15 characters (QGroundControl -> QGroundContr).
+# A fake QGC_PROC_ROOT is scanned the same way (comm file, else stat field 2).
+qgc_pid_comm() {
+    local pid="$1" comm stat
+    if IFS= read -r comm < "${QGC_PROC_ROOT}/${pid}/comm" 2>/dev/null \
+        && [ -n "${comm}" ]; then
+        printf '%s\n' "${comm}"
+        return 0
+    fi
+    IFS= read -r stat < "${QGC_PROC_ROOT}/${pid}/stat" 2>/dev/null || return 1
+    comm="${stat#* (}"
+    comm="${comm%)*}"
+    [ -n "${comm}" ] || return 1
+    printf '%s\n' "${comm}"
+}
+
+qgc_comm_or_exe_is_qgc() {
+    local pid="$1" comm exe base
+    comm="$(qgc_pid_comm "${pid}" 2>/dev/null || true)"
+    case "${comm}" in
+        QGroundControl|QGroundContr) return 0 ;;
+    esac
+    exe="$(readlink "${QGC_PROC_ROOT}/${pid}/exe" 2>/dev/null || true)"
+    exe="${exe% (deleted)}"
+    base="${exe##*/}"
+    case "${base}" in
+        QGroundControl|QGroundControl-*) return 0 ;;
+    esac
+    return 1
+}
+
 qgc_candidate_pids() {
     local pidpath pid
     {
         if [ "${QGC_PROC_ROOT}" = "/proc" ]; then
-            pgrep -f QGroundControl 2>/dev/null || true
-            pgrep QGroundControl 2>/dev/null || true
-        else
-            for pidpath in "${QGC_PROC_ROOT}"/[0-9]*; do
-                [ -e "${pidpath}/stat" ] || continue
-                if grep -qs QGroundControl "${pidpath}/stat" "${pidpath}/cmdline" "${pidpath}/comm"; then
-                    printf '%s\n' "${pidpath##*/}"
-                fi
-            done
+            pgrep -x QGroundControl 2>/dev/null || true
+            pgrep -x QGroundContr 2>/dev/null || true
         fi
+        for pidpath in "${QGC_PROC_ROOT}"/[0-9]*; do
+            [ -e "${pidpath}/stat" ] || continue
+            printf '%s\n' "${pidpath##*/}"
+        done
     } | sort -un | while IFS= read -r pid; do
         [[ "${pid}" =~ ^[0-9]+$ ]] || continue
         [ "${pid}" = "$$" ] && continue
-        [ -e "${QGC_PROC_ROOT}/${pid}/stat" ] && printf '%s\n' "${pid}"
+        [ -e "${QGC_PROC_ROOT}/${pid}/stat" ] || continue
+        qgc_comm_or_exe_is_qgc "${pid}" && printf '%s\n' "${pid}"
     done
     return 0
 }
