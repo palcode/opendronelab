@@ -799,8 +799,10 @@ while PX4 reports armed and not landed / maybe_landed
 (`/fmu/out/vehicle_land_detected`, `/fmu/out/vehicle_status_v1`) and the
 OpenVINS input is healthy: OV sample gap <= `max_input_gap_s` (0.5 s),
 `vehicle_local_position` younger than `max_local_position_age_s` (0.5 s),
-odomimu position variance <= `max_position_variance` (1.0 m²) and OV speed
-<= `max_speed_mps` (15 m/s). It resumes after `resume_healthy_s` (1.0 s) of
+land/arming state younger than `max_land_state_age_s` (0.5 s; otherwise
+treated as "no land/arming state yet", fail closed), odomimu position
+variance <= `max_position_variance` (1.0 m²) and OV speed <=
+`max_speed_mps` (15 m/s). It resumes after `resume_healthy_s` (1.0 s) of
 healthy airborne samples and bumps `reset_counter`. While landed it re-aligns
 the translation to PX4 on every sample (yaw kept), so OV drift on the ground
 is not carried into the next flight. Defaults come from the 2026-11-24 EV
@@ -810,6 +812,13 @@ rejected GPS and the SITL vehicle re-took off (ODL-116 / ODL-147). A
 `max_*` <= 0 disables that check; `ev_gate_enable:=false` restores the old
 always-publish behaviour. OpenVINS publishes no feature count on odomimu, so
 there is no feature-count check. The GPS-only default never starts the bridge.
+
+With the default `stop_when_landed:=true` the gate publishes nothing until
+the vehicle is armed and airborne. In an EV-only setup (GPS off, EKF2
+fusing vision), EKF2 then has no horizontal position before takeoff, so
+arming in position or mission mode fails. `publish_on_ground:=true` (default
+`false`, so current behaviour is unchanged) is the opt-in for that case: it
+publishes while disarmed or landed, but still runs every health check.
 
 **Verification (2026-11-06 Asia/Calcutta, one opt-in flight):** bag
 `20261106_155243`, results `vio_ev_align_20261106_155243`. Square completed.

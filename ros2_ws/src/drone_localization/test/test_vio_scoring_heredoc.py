@@ -367,3 +367,49 @@ def test_host_git_snippet_handles_missing_git_and_non_checkout(script, tmp_path)
         sha, dirty = out.split()
         assert re.match(r'^sha=[0-9a-f]{40}$', sha), out
         assert dirty in ('dirty=0', 'dirty=1'), out
+
+
+@pytest.mark.parametrize('script', [STRESS, BASELINE], ids=lambda p: p.name)
+def test_host_git_snippet_untracked_src_and_scripts_are_dirty(script, tmp_path):
+    """Untracked files under ros2_ws/src or scripts flip dirty; others do not."""
+    lines = script.read_text().splitlines()
+    i = next(n for n, l in enumerate(lines) if l.startswith('GIT_SHA="$(git -C'))
+    j = next(n for n in range(i, len(lines)) if lines[n] == 'fi' and lines[n - 1] == '    fi')
+    snippet = '\n'.join(lines[i:j + 1]) + '\necho "sha=${GIT_SHA} dirty=${GIT_DIRTY}"\n'
+
+    repo = tmp_path / 'repo'
+    (repo / 'ros2_ws' / 'src').mkdir(parents=True)
+    (repo / 'scripts').mkdir()
+    (repo / 'notes').mkdir()
+    (repo / 'README').write_text('x\n')
+    subprocess.run(['git', 'init', '-q'], cwd=repo, check=True)
+    subprocess.run(['git', 'config', 'user.email', 'dev@example.com'], cwd=repo, check=True)
+    subprocess.run(['git', 'config', 'user.name', 'dev'], cwd=repo, check=True)
+    subprocess.run(['git', 'add', 'README'], cwd=repo, check=True)
+    subprocess.run(['git', 'commit', '-q', '-m', 'init'], cwd=repo, check=True)
+
+    def run():
+        env = dict(os.environ, REPO_DIR=str(repo))
+        r = subprocess.run([shutil.which('bash'), '-euo', 'pipefail', '-c', snippet],
+                           env=env, text=True, capture_output=True, check=False, timeout=30)
+        assert r.returncode == 0, r.stderr
+        return r.stdout.strip()
+
+    out = run()
+    assert out.endswith('dirty=0'), out
+
+    (repo / 'notes' / 'scratch.txt').write_text('untracked elsewhere\n')
+    out = run()
+    assert out.endswith('dirty=0'), out
+
+    extra = repo / 'ros2_ws' / 'src' / 'new_test.py'
+    extra.write_text('# untracked\n')
+    out = run()
+    assert out.endswith('dirty=1'), out
+    extra.unlink()
+    out = run()
+    assert out.endswith('dirty=0'), out
+
+    (repo / 'scripts' / 'new-helper.sh').write_text('#!/bin/sh\n')
+    out = run()
+    assert out.endswith('dirty=1'), out

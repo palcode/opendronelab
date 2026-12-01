@@ -834,3 +834,46 @@ def test_pose_jumps_absent_is_fine(judge_mod, thresholds):
     res = judge_mod.judge(_healthy_summary(), thresholds, 'baseline')
     assert res['pass'] is True
     assert res.get('diagnostics') == []
+
+
+def test_thresholds_file_records_scoring_version_two(thresholds):
+    assert thresholds.get('scoring_version') == 2
+
+
+def test_scoring_version_mismatch_is_a_warning_not_a_fail(judge_mod, thresholds):
+    """Gates are recorded as valid for v2; an older v1 summary only warns."""
+    summary = dict(_healthy_summary(), scoring_version=1)
+    res = judge_mod.judge(summary, thresholds, 'baseline')
+    assert res['pass'] is True
+    assert 'scoring_version_warning' in res
+    assert 'scoring_version=1' in res['scoring_version_warning']
+    assert 'scoring_version=2' in res['scoring_version_warning']
+    matched = dict(_healthy_summary(), scoring_version=2)
+    res2 = judge_mod.judge(matched, thresholds, 'baseline')
+    assert res2['pass'] is True
+    assert 'scoring_version_warning' not in res2
+    # Legacy summaries without the field are v1: they warn against v2 gates.
+    res3 = judge_mod.judge(_healthy_summary(), thresholds, 'baseline')
+    assert res3['pass'] is True
+    assert 'scoring_version_warning' in res3
+
+
+def test_scoring_version_mismatch_printed_on_stderr(judge_mod, tmp_path, capsys):
+    summary = dict(_healthy_summary(), scoring_version=1)
+    sp = tmp_path / 'summary.json'
+    out = tmp_path / 'judge.json'
+    sp.write_text(__import__('json').dumps(summary))
+    import sys
+    argv = sys.argv
+    try:
+        sys.argv = ['judge-regression.py', '--summary', str(sp), '--out', str(out),
+                    '--thresholds', str(THRESHOLDS_PATH), '--scenario', 'baseline']
+        rc = judge_mod.main()
+    finally:
+        sys.argv = argv
+    assert rc == 0
+    err = capsys.readouterr().err
+    assert 'warning: summary scoring_version=1' in err
+    saved = __import__('json').loads(out.read_text())
+    assert saved['pass'] is True
+    assert 'scoring_version_warning' in saved

@@ -4,7 +4,7 @@
 
 The host-side scripts read the checkout with git and pass the result into
 the container as ODL_GIT_SHA (40-hex HEAD, empty if unknown) and
-ODL_GIT_DIRTY ("1" = tracked files modified, "0" = clean, empty = unknown).
+ODL_GIT_DIRTY ("1" = tracked files modified, or untracked files under ros2_ws/src or scripts; "0" = clean, empty = unknown).
 A missing git binary or a directory that is not a git checkout gives empty
 values, which become JSON null here. These fields are deliberately not part
 of scenario_fingerprint: the fingerprint covers what was flown (model,

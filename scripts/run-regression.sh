@@ -110,7 +110,7 @@ source /opt/ros/jazzy/setup.bash
 [ -f /data/ros2_build/deps/install/setup.bash ] && source /data/ros2_build/deps/install/setup.bash
 [ -f /data/ros2_build/ws/install/setup.bash ] && source /data/ros2_build/ws/install/setup.bash
 # Prefer first-party Python sources over a stale overlay copy.
-for pkg in drone_localization drone_mission_manager drone_perception; do
+for pkg in drone_localization drone_mission_manager drone_perception drone_telemetry; do
     if [ -d "/workspace/ros2_ws/src/${pkg}" ]; then
         export PYTHONPATH="/workspace/ros2_ws/src/${pkg}${PYTHONPATH:+:$PYTHONPATH}"
     fi
@@ -134,7 +134,9 @@ pytest -q \
   ros2_ws/src/drone_localization/test/test_container_env.py \
   ros2_ws/src/drone_localization/test/test_vision_px4_bridge.py \
   ros2_ws/src/drone_localization/test/test_ev_publish_gate.py \
-  ros2_ws/src/drone_localization/test/test_airframe_registry.py
+  ros2_ws/src/drone_localization/test/test_airframe_registry.py \
+  ros2_ws/src/drone_localization/test/test_ci_test_lists.py \
+  ros2_ws/src/drone_telemetry/test/test_quaternion.py
 ' | tee "${REPORT_HOST}/pytest.txt"
     PY_EC=${PIPESTATUS[0]}
     set -e

@@ -103,6 +103,42 @@ VIO_THRESHOLD_KEYS = (
 )
 
 
+def thresholds_scoring_version(thresholds: dict):
+    """scoring_version the gates in this file were set under, or None."""
+    val = thresholds.get('scoring_version')
+    if val is None or isinstance(val, bool) or isinstance(val, str):
+        return None
+    try:
+        v = int(val)
+    except (TypeError, ValueError):
+        return None
+    return v if v >= 1 else None
+
+
+def summary_scoring_version_value(summary: dict):
+    """scoring_version that produced this summary; missing means v1."""
+    val = summary.get('scoring_version')
+    if val is None:
+        return 1
+    if isinstance(val, bool) or isinstance(val, str):
+        return None
+    try:
+        v = int(val)
+    except (TypeError, ValueError):
+        return None
+    return v if v >= 1 else None
+
+
+def scoring_version_mismatch(summary: dict, thresholds: dict):
+    """Warning text when the summary was scored under a different version."""
+    expected = thresholds_scoring_version(thresholds)
+    got = summary_scoring_version_value(summary)
+    if expected is None or got is None or expected == got:
+        return None
+    return (f'warning: summary scoring_version={got} != '
+            f'thresholds scoring_version={expected}')
+
+
 def judge(summary: dict, thresholds: dict, scenario: str) -> dict:
     sc = scenario_thresholds(thresholds, scenario)
     known = scenario in (thresholds.get('scenarios') or {})
@@ -224,7 +260,7 @@ def judge(summary: dict, thresholds: dict, scenario: str) -> dict:
     else:
         used_for_p1 = 0 if retries is None else retries
         pass_at_1 = bool(passed) and _finite(used_for_p1) and int(used_for_p1) == 0
-    return {
+    result = {
         'scenario': scenario,
         'pass': passed,
         'pass_at_1': pass_at_1,
@@ -235,6 +271,10 @@ def judge(summary: dict, thresholds: dict, scenario: str) -> dict:
         'summary': summary,
         'thresholds_applied': sc,
     }
+    mismatch = scoring_version_mismatch(summary, thresholds)
+    if mismatch:
+        result['scoring_version_warning'] = mismatch
+    return result
 
 
 
@@ -289,6 +329,8 @@ def main() -> int:
 
     summary = json.loads(Path(args.summary).read_text())
     result = judge(summary, thresholds, args.scenario)
+    if result.get('scoring_version_warning'):
+        print(result['scoring_version_warning'], file=sys.stderr)
     Path(args.out).write_text(json.dumps(result, indent=2) + '\n')
     printed = {
         'scenario': args.scenario,
