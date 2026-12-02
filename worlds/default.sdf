@@ -7,16 +7,7 @@
       <real_time_update_rate>250</real_time_update_rate>
     </physics>
     <gravity>0 0 -9.8</gravity>
-    <!--
-      Magnetic field in tesla, ENU (x east, y north, z up). Was PX4 v1.17's
-      canned 6e-06 2.3e-05 -4.2e-05 T (14.62 deg east declination). Replaced
-      with PX4 geo_lookup (IGRF 22 Jan 2018) at this world's lat/lon
-      47.397971 N, 8.546164 E so simulated D/I match EKF2_MAG_DECL (ODL-146).
-      Lookup: D=3.448 deg east, I=63.390 deg down, F=48301 nT. The rounded
-      vector is the same as the other first-party worlds (origins differ by
-      tens of metres). See scripts/world_magnetic_field.py.
-    -->
-    <magnetic_field>1.301e-06 2.160e-05 -4.318e-05</magnetic_field>
+    <magnetic_field>6e-06 2.3e-05 -4.2e-05</magnetic_field>
     <atmosphere type="adiabatic"/>
     <scene>
       <grid>false</grid>

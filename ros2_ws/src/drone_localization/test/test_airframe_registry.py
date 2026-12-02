@@ -26,17 +26,17 @@ LEGACY = {
     'wind': ('vio_wind', 'config/openvins/gz_x500_mono_cam'),
 }
 
-# Documented in docs/localization.md (scheme 2, no flight profile).
-# Recomputed for ODL-146 (world magnetic field); older values are in the
-# docs tables.
+# Documented in docs/localization.md. Recomputed for ODL-92 (MODEL is
+# hashed) and for the ODL-86 far-side texture in vio_test; older values are
+# in the docs tables.
 DOCUMENTED_FINGERPRINTS = {
-    'baseline': 'b02cce88c5a8c879ab471b4fb823795030172dabc9f60f7c2868711c9a72bdef',
-    'low_texture': 'cbee942b578acff988610aa5b61ca17e377f6f9b775446c1e7fca47eaa5ab49c',
-    'faster_motion': '7c5f94012e9652d23c9a4afa0ab561f13570a6e32cc9bfefc550da967dc29d97',
-    'faster_motion_aggressive': '7c5f94012e9652d23c9a4afa0ab561f13570a6e32cc9bfefc550da967dc29d97',
-    'wind': '4b3992aaf86a7c18b98a95f2ba8c243ff703ce00545e3e78a3e035ad98cc66da',
-    'mc_gps': 'eeaf9ff6600ec0dfdf9b4c40423c82830558070cf83dfa26b36c789ae96cba4d',
-    'fw_mission': 'd01c3251a7eebe617e1f007bd2f80db92e34457fd262b23936168107290e37df',
+    'baseline': '649c1b4407a5764d437d92ce4cd5d746fbc762386bf57c8903a37e3984c12e2c',
+    'low_texture': '9c67d000bf4983c000f5260f03a61accc9fc84fd92e47b594f7a1bd1b7f23362',
+    'faster_motion': '1eef3ea1d7915767ad8730a9fb3f76730cce2e25a86ec1997f7c30501e73f774',
+    'faster_motion_aggressive': '1eef3ea1d7915767ad8730a9fb3f76730cce2e25a86ec1997f7c30501e73f774',
+    'wind': '05038b7ebbf1553e17982475fd56ee7e610b3bdfa121962ad8dc712df412bc32',
+    'mc_gps': 'eae837ca620eda4b0e0801529e1a5defbc78b544582edc69b1048aec51684ec6',
+    'fw_mission': 'f0b7ad5987cd195a8fc9fc909702f8fb36d8661c3bd1f15f4d4b5c290781896c',
 }
 
 
@@ -284,24 +284,12 @@ def test_multicopter_scenarios_keep_default_mask_and_square(reg_mod, registry):
         assert sc['bag_duration'] is None and sc['flight_wall'] is None
 
 
-def test_vendored_default_world_is_named_default_with_geo_lookup_field():
-    """ODL-146: still named default, but magnetic_field follows PX4 geo_lookup
-    rather than remaining a byte-identical copy of PX4 v1.17's canned vector.
-    """
-    import sys
-    sys.path.insert(0, str(REPO / 'scripts'))
-    from world_magnetic_field import check_worlds, parse_world_sdf
-
-    path = REPO / 'worlds' / 'default.sdf'
-    sdf = path.read_text(encoding='utf-8-sig')
+def test_vendored_default_world_is_stock_and_named_default():
+    sdf = (REPO / 'worlds' / 'default.sdf').read_text(encoding='utf-8-sig')
     assert '<world name="default">' in sdf
-    parsed = parse_world_sdf(sdf)
-    assert parsed['field_enu_tesla'] is not None
-    errors = check_worlds(REPO / 'worlds')
-    assert not any('default.sdf' in e for e in errors), errors
     stock = Path('/data/PX4-Autopilot/Tools/simulation/gz/worlds/default.sdf')
     if stock.is_file():
-        assert stock.read_bytes() != path.read_bytes()
+        assert stock.read_bytes() == (REPO / 'worlds' / 'default.sdf').read_bytes()
 
 
 def test_fw_mission_thresholds_non_gating_ekf2_only(thresholds):
