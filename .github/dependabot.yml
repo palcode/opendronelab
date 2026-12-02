@@ -25,10 +25,11 @@ updates:
     cooldown:
       default-days: 7
       semver-major-days: 14
-    # Held: numpy 2, SciPy >=1.17/1.18, and onnxruntime-gpu are held. The container
-    # pins numpy 1.26.4; SciPy >=1.17/1.18 requires numpy 2; onnxruntime-gpu is pinned
-    # in docker/Dockerfile.dev to match constraints.txt. Upgrade these deliberately
+    # Held: numpy 2 and SciPy >=1.17/1.18 are held. The container pins numpy
+    # 1.26.4; SciPy >=1.17/1.18 requires numpy 2. Upgrade these deliberately
     # together with numpy 2.
+    # nvidia-* and onnxruntime-gpu wheels in docker/constraints.txt are frozen
+    # to the image; they only bump with an image rebuild and smoke-check.
     ignore:
       - dependency-name: numpy
         update-types:
@@ -37,12 +38,27 @@ updates:
         update-types:
           - version-update:semver-major
           - version-update:semver-minor
+      - dependency-name: nvidia-*
       - dependency-name: onnxruntime-gpu
-        update-types:
-          - version-update:semver-major
-          - version-update:semver-minor
     groups:
       pip-minor-patch:
+        update-types:
+          - minor
+          - patch
+
+  # Pip constraints under docker/. nvidia-* and onnxruntime-gpu stay frozen
+  # to the image; bump them only with an image rebuild and smoke-check.
+  - package-ecosystem: pip
+    directory: /docker
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: nvidia-*
+      - dependency-name: onnxruntime-gpu
+    groups:
+      docker-pip-minor-patch:
         update-types:
           - minor
           - patch

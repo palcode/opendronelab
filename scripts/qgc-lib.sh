@@ -533,7 +533,8 @@ QGC_EXIT_WAIT_S="${QGC_EXIT_WAIT_S:-20}"
 
 # pids whose comm or exe basename is QGroundControl, not the whole
 # cmdline (`pgrep -f` would also match a script whose args mention it).
-# Kernel comm is at most 15 characters (QGroundControl -> QGroundContr).
+# Kernel comm is at most 15 characters. "QGroundControl" is 14, so it fits;
+# the extra "QGroundContr" pattern is kept for a truncated or older name.
 # A fake QGC_PROC_ROOT is scanned the same way (comm file, else stat field 2).
 qgc_pid_comm() {
     local pid="$1" comm stat

@@ -56,9 +56,13 @@ if [ "$(px4_msgs_head)" != "${PX4_MSGS_COMMIT}" ]; then
         exit 1
     fi
     echo "[INFO] px4_msgs is $(px4_msgs_head); checking out pin ${PX4_MSGS_COMMIT}..."
+    # If PX4_MSGS_SRC is the symlink created above, this checkout also
+    # changes the shared /data/ros2_deps/px4_msgs (same git directory).
     git -C "${PX4_MSGS_SRC}" fetch --depth 1 origin "${PX4_MSGS_COMMIT}" \
         || git -C "${PX4_MSGS_SRC}" fetch origin "${PX4_MSGS_BRANCH}"
     git -C "${PX4_MSGS_SRC}" checkout -q "${PX4_MSGS_COMMIT}"
+    # The existing install, if any, was built from the previous commit.
+    PX4_MSGS_MOVED=1
 fi
 if [ "$(px4_msgs_head)" != "${PX4_MSGS_COMMIT}" ]; then
     echo "[ERROR] px4_msgs HEAD $(px4_msgs_head) != pin ${PX4_MSGS_COMMIT}" >&2
@@ -82,12 +86,13 @@ else
     built="$(cat "${PX4_MSGS_STAMP}" 2>/dev/null || true)"
     if [ -z "${built}" ]; then
         if [ "${PX4_MSGS_MOVED}" = "1" ]; then
-            echo "[ERROR] px4_msgs source was moved or linked into src/ on this run, but the existing install has no commit stamp." >&2
+            echo "[ERROR] px4_msgs source was moved, linked into src/, or checked out to the pin on this run, but the existing install has no commit stamp." >&2
             echo "[ERROR] Not recording the pin stamp until a successful build of this source. Remove /data/ros2_build/deps/build and /data/ros2_build/deps/install, then rerun." >&2
             exit 1
         fi
-        # Built before the pin existed: the source is at the pin now, so
-        # record it rather than force a rebuild.
+        # Built before the pin existed, and this run did not move, link, or
+        # check out the source: the source was already at the pin, so record
+        # the stamp rather than force a rebuild.
         echo "[INFO] px4_msgs install has no commit stamp; recording ${PX4_MSGS_COMMIT} (source is at the pin)"
         echo "${PX4_MSGS_COMMIT}" > "${PX4_MSGS_STAMP}"
     elif [ "${built}" != "${PX4_MSGS_COMMIT}" ]; then
