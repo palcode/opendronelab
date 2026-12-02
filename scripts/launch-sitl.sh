@@ -186,6 +186,12 @@ fi
 if [ -n "${PX4_PARAM_EKF2_EV_DELAY:-}" ]; then
     EXTRA_ARGS+=(-e "PX4_PARAM_EKF2_EV_DELAY=${PX4_PARAM_EKF2_EV_DELAY}")
 fi
+# Optional, session-only; unset keeps the GPS-on default (EKF2_GPS_CTRL=7).
+if [ -n "${PX4_PARAM_EKF2_GPS_CTRL:-}" ]; then
+    EXTRA_ARGS+=(-e "PX4_PARAM_EKF2_GPS_CTRL=${PX4_PARAM_EKF2_GPS_CTRL}")
+    echo "[INFO] PX4_PARAM_EKF2_GPS_CTRL=${PX4_PARAM_EKF2_GPS_CTRL}"
+    WORLD_MSG="${WORLD_MSG} (GPS_CTRL=${PX4_PARAM_EKF2_GPS_CTRL})"
+fi
 if [ "${MEM_LIMIT}" != "0" ]; then
     EXTRA_ARGS+=(--memory "${MEM_LIMIT}" --memory-swap "${MEM_LIMIT}")
 fi

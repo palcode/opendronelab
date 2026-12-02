@@ -85,9 +85,19 @@ EKF2_EV_CTRL fusing vision), EKF2 then has no horizontal position before
 takeoff, so arming in position or mission mode fails. publish_on_ground
 (default false, current behaviour unchanged) is the opt-in for that
 case: it publishes while disarmed or landed, but still runs every health
-check (staleness, variance, speed, and land/arming state age). OpenVINS
-does not publish a feature/track count on odomimu, so there is no
-feature-count check.
+check (staleness, variance, speed, and land/arming state age). Even then,
+_try_align requires vehicle_local_position xy_valid and z_valid, which
+stay false until EKF2 has a horizontal reference, so the first alignment
+never happens and no EV is published (circular). ev_origin_bootstrap
+(default false) is the explicit opt-in first-align fallback: if those
+flags are not yet valid, the first take uses the current OpenVINS pose
+as the local origin (yaw_off = 0, translation = -ov_ned) instead of PX4
+position. Re-align after an OV jump still needs a valid PX4 position.
+GPS-only default (EKF2_EV_CTRL=0) is unchanged. In this SITL stack
+OpenVINS typically starts during the climb, not on the ground, so a
+GPS-off OFFBOARD square may still fail to arm unless odomimu is already
+publishing. OpenVINS does not publish a feature/track count on odomimu,
+so there is no feature-count check.
 
 Defaults come from the 2026-11-24 EV flights (ODL-116/147): in the air the
 odomimu position variance stayed below 0.06 m^2 and the speed below 6.5 m/s
@@ -377,6 +387,8 @@ class VisionPx4Bridge(Node):
         self.declare_parameter('ev_gate_enable', True)
         self.declare_parameter('stop_when_landed', True)
         self.declare_parameter('publish_on_ground', False)
+        # First-align fallback when PX4 xy/z is not yet valid (EV-only).
+        self.declare_parameter('ev_origin_bootstrap', False)
         self.declare_parameter('max_input_gap_s', 0.5)
         self.declare_parameter('max_local_position_age_s', 0.5)
         # Must exceed PX4's 1 Hz land_detected heartbeat (see module doc).
@@ -414,6 +426,8 @@ class VisionPx4Bridge(Node):
         self._align_max_yaw_rate = math.radians(
             float(self.get_parameter('align_max_yaw_rate_deg_s').value)
         )
+        self._ev_origin_bootstrap = bool(
+            self.get_parameter('ev_origin_bootstrap').value)
         self._gate_on = bool(self.get_parameter('ev_gate_enable').value)
         self._gate = EvPublishGate(
             stop_when_landed=self.get_parameter('stop_when_landed').value,
@@ -521,16 +535,37 @@ class VisionPx4Bridge(Node):
         ov_ned_yaw: float,
         quiet: bool = False,
     ) -> bool:
-        if (
-            self._px4_pos is None
-            or self._px4_heading is None
-            or self._px4_ts_us is None
-            or not self._px4_xy_valid
-            or not self._px4_z_valid
-            or not math.isfinite(self._px4_heading)
-            or not math.isfinite(ov_ned_yaw)
-        ):
+        px4_pose_valid = (
+            self._px4_pos is not None
+            and self._px4_heading is not None
+            and self._px4_ts_us is not None
+            and self._px4_xy_valid
+            and self._px4_z_valid
+            and math.isfinite(self._px4_heading)
+        )
+        if not math.isfinite(ov_ned_yaw):
             return False
+        if not px4_pose_valid:
+            # No PX4 local origin yet (GPS off, EV not yet fused). The
+            # default path refuses: aligning to an invalid position, or
+            # re-aligning on the ground from that same position, is circular.
+            if self._ever_aligned or not self._ev_origin_bootstrap:
+                return False
+            # Opt-in first take: treat the current OV pose as the local
+            # origin (yaw_off = 0 so OV-NED is PX4-NED; translation puts
+            # this sample at (0,0,0)).
+            if self._px4_ts_us is None:
+                return False
+            yaw_off, translation = 0.0, (-ov_ned[0], -ov_ned[1], -ov_ned[2])
+            self._yaw_off, self._translation = yaw_off, translation
+            self._ever_aligned = True
+            if not quiet:
+                self.get_logger().info(
+                    'EV origin bootstrap (opt-in): yaw_off=0.0 deg, '
+                    f't=({translation[0]:.3f},{translation[1]:.3f},'
+                    f'{translation[2]:.3f})'
+                )
+            return True
         # Refuse in-air / post-land divergent re-align (OV can jump tens of meters).
         # The very first alignment of this node is exempt (ODL-146): OV starts
         # during the climb and the yaw freeze may hold it until hover.

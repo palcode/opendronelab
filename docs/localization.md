@@ -871,6 +871,27 @@ arming in position or mission mode fails. `publish_on_ground:=true` (default
 `false`, so current behaviour is unchanged) is the opt-in for that case: it
 publishes while disarmed or landed, but still runs every health check.
 
+Even with `publish_on_ground`, `_try_align` requires
+`vehicle_local_position` `xy_valid` and `z_valid`. With GPS off those flags
+stay false until EKF2 has a horizontal reference, so the first alignment
+never happens and no EV is published (circular: no EV, no valid XY, no first
+EV). `ev_origin_bootstrap:=true` (default `false`) is the explicit opt-in
+first-align fallback: it uses the current OpenVINS pose as the local origin
+(`yaw_off = 0`, translation = `-ov_ned`) instead of the PX4 position. A
+re-align after an OV jump still needs a valid PX4 position. The GPS-only
+default (`EKF2_EV_CTRL=0`) is unchanged; no regression gate changed.
+
+A GPS-off SITL check on 2026-12-02 (session-only `EKF2_EV_CTRL=7`,
+`EKF2_GPS_CTRL=0`, `EKF2_HGT_REF=0` baro, `publish_on_ground:=true`,
+baseline square, ULog `2026-12-02/17_29_58`) confirmed the stall: `xy_valid`
+stayed false on every local-position sample, `z_valid` was true from baro,
+0 EV messages were published, and the vehicle never armed. OpenVINS also
+published 0 `odomimu` messages: in this stack it typically starts during the
+climb, not on the ground, so a GPS-off OFFBOARD square can still fail to
+arm even after the bootstrap unless `odomimu` is already publishing.
+`launch-sitl.sh` forwards optional session-only `PX4_PARAM_EKF2_GPS_CTRL`
+the same way as `EKF2_EV_CTRL`; unset keeps the GPS-on default.
+
 **Verification (2026-11-06 Asia/Calcutta, one opt-in flight):** bag
 `20261106_155243`, results `vio_ev_align_20261106_155243`. Square completed.
 `cs_ev_pos`/`cs_ev_hgt` true for 115/128 flags. EKF2 Umeyama xy **0.210 m**,

@@ -402,3 +402,107 @@ def test_node_tracks_yaw_still_time_from_local_position():
         node.destroy_node()
         if ctx_owner:
             rclpy.shutdown()
+
+
+
+def test_node_does_not_align_when_xy_invalid_even_with_publish_on_ground():
+    """GPS off: xy_valid is false, so the first alignment is not taken (R1).
+
+    publish_on_ground would let the gate publish if an alignment existed, but
+    _try_align requires xy_valid and z_valid. Re-aligning on the ground from
+    that same invalid PX4 position is circular: no EV means no valid XY, and
+    no valid XY means no first EV.
+    """
+    q = _q_yaw(0.0)
+    rclpy = pytest.importorskip('rclpy')
+    from nav_msgs.msg import Odometry
+    from rclpy.parameter import Parameter
+    from drone_localization.vision_px4_bridge import VisionPx4Bridge
+
+    ctx_owner = not rclpy.ok()
+    if ctx_owner:
+        rclpy.init()
+    node = VisionPx4Bridge()
+    try:
+        node.set_parameters([Parameter('publish_on_ground', Parameter.Type.BOOL, True)])
+        node._gate.publish_on_ground = True
+        sent = []
+        node._pub = type('P', (), {'publish': lambda self, m: sent.append(m)})()
+        node._px4_ts_us = 1_000_000
+        node._px4_pos = (0.0, 0.0, 0.0)
+        node._px4_heading = 0.0
+        node._px4_yaw_rate = 0.0
+        node._yaw_still_s = 10.0
+        node._px4_xy_valid = False
+        node._px4_z_valid = True
+        node._landed = True
+        node._maybe_landed = True
+        node._armed = False
+        msg = Odometry()
+        o = msg.pose.pose.orientation
+        o.x, o.y, o.z, o.w = q
+        msg.header.stamp.sec, msg.header.stamp.nanosec = 1, 0
+        node._on_odom(msg)
+        assert sent == []
+        assert node._yaw_off is None
+        assert node._ever_aligned is False
+    finally:
+        node.destroy_node()
+        if ctx_owner:
+            rclpy.shutdown()
+
+
+
+def test_node_ev_origin_bootstrap_first_align_when_xy_invalid():
+    """Opt-in ev_origin_bootstrap takes the first align from OV as the origin."""
+    q = _q_yaw(0.0)
+    rclpy = pytest.importorskip('rclpy')
+    from nav_msgs.msg import Odometry
+    from drone_localization.vision_px4_bridge import VisionPx4Bridge
+
+    ctx_owner = not rclpy.ok()
+    if ctx_owner:
+        rclpy.init()
+    node = VisionPx4Bridge()
+    try:
+        assert node.get_parameter('ev_origin_bootstrap').value is False
+        node._ev_origin_bootstrap = True
+        node._gate.publish_on_ground = True
+        sent = []
+        node._pub = type('P', (), {'publish': lambda self, m: sent.append(m)})()
+        node._gate_on = False
+        node._px4_ts_us = 1_000_000
+        node._px4_pos = (0.0, 0.0, 0.0)
+        node._px4_heading = 0.0
+        node._px4_xy_valid = False
+        node._px4_z_valid = True
+        msg = Odometry()
+        o = msg.pose.pose.orientation
+        o.x, o.y, o.z, o.w = q
+        # ENU (1, 0, 0) -> NED (0, 1, 0); bootstrap translation = -ov_ned.
+        msg.pose.pose.position.x = 1.0
+        msg.header.stamp.sec, msg.header.stamp.nanosec = 1, 0
+        node._on_odom(msg)
+        assert node._ever_aligned is True
+        assert node._yaw_off == 0.0
+        assert node._translation[0] == pytest.approx(0.0)
+        assert node._translation[1] == pytest.approx(-1.0)
+        assert node._translation[2] == pytest.approx(0.0)
+        assert len(sent) == 1
+        assert abs(float(sent[0].position[0])) < 1e-6
+        assert abs(float(sent[0].position[1])) < 1e-6
+        assert abs(float(sent[0].position[2])) < 1e-6
+        # A later OV jump still cannot re-align without a valid PX4 position.
+        msg.header.stamp.nanosec = 2_000_000
+        msg.pose.pose.position.x = 50.0
+        node._on_odom(msg)
+        assert node._yaw_off is None
+        msg.header.stamp.nanosec = 3_000_000
+        msg.pose.pose.position.x = 50.1
+        node._on_odom(msg)
+        assert node._yaw_off is None
+        assert len(sent) == 1
+    finally:
+        node.destroy_node()
+        if ctx_owner:
+            rclpy.shutdown()
