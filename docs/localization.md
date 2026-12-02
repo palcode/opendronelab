@@ -644,6 +644,32 @@ See `scripts/world_magnetic_field.py`. Flight profiles are unchanged. Every
 scenario fingerprint changes once because the world file is in the hash.
 Results flown before this change are not comparable by fingerprint.
 
+**Finding (2026-12-02): the simulated magnetometer ignores this element.**
+A probe world with `<magnetic_field>0 5e-05 0</magnetic_field>` (pure north,
+50 uT) gave the same `gz` magnetometer vector as the stock worlds
+(field_tesla 0.216, 0.0097, 0.429 at yaw 90 deg), and `sensor_mag` in the
+ULog is identical to 4 digits between flights on the old and the new world
+files. So the field edit does not change what EKF2 sees; it is kept as
+documentation, for the checker, and for a Gazebo that honours the element.
+The ~14 deg on-ground EKF heading minus GT yaw therefore has another cause:
+see "Ground heading offset" below.
+
+**Ground heading offset (open, 2026-12-02).** On the ground EKF2 holds a
+heading 13.8-14.1 deg above GT yaw in every flight, old or new world (GT yaw
+90 deg, EKF 103.9 deg from the first second). It adds up from the mag
+measurement: the Gazebo field as published through PX4's `gz_bridge` axis
+mapping reads as a heading of 92.6 deg at GT 90 deg (so an apparent
+declination of -2.6 deg versus `EKF2_MAG_DECL` +3.4 deg: about 6 deg), and the
+persisted `CAL_MAG0_XOFF/YOFF/ZOFF` (0.0296, -0.0013, 0.0227 gauss, saved in
+the SITL parameter store, identical in every log since 2026-11-24) tilt the
+horizontal vector by another 7.8 deg. 92.6 + 7.8 + 3.4 = 103.8 deg, matching
+the EKF. In the air the EKF heading is pulled to GPS velocity: median error
+0.6-1.2 deg after 5 s on GPS-only flights of both worlds. The earlier ~10 deg
+in-air error of the EV flights came from the rotated EV frame pulling yaw
+(EV_CTRL 7/3), not from the magnetometer. The bridge now takes its first
+alignment at hover (EKF heading already GPS-corrected), which is why the EV
+frame no longer inherits the 14 deg.
+
 | Scenario | old scheme 3 | new scheme 3 | new scheme 2 (no profile) |
 |---|---|---|---|
 | baseline | `99cbafa43aec78105650d3670e3ff0f9862e6ad02d8d7fb1c1e504d06fc625e3` | `367fab8421b30c3e285ed88f67902f9a9048695ecadc189bba8468ee9fd2a576` | `b02cce88c5a8c879ab471b4fb823795030172dabc9f60f7c2868711c9a72bdef` |
