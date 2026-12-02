@@ -204,6 +204,7 @@ def _run_bridge_once(q, v_body):
         node._px4_xy_valid = node._px4_z_valid = True
         node._px4_heading = enu_yaw_to_ned_yaw(yaw_from_quat(*q))
         node._px4_yaw_rate = 0.0  # still; freeze would fail closed otherwise
+        node._yaw_still_s = 10.0
         msg = Odometry()
         o = msg.pose.pose.orientation
         o.x, o.y, o.z, o.w = q
@@ -285,6 +286,7 @@ def test_node_holds_yaw_alignment_when_yawing():
         assert node._yaw_off is None
         # Same pose, newer stamp, now still: alignment is taken and published.
         node._px4_yaw_rate = 0.0
+        node._yaw_still_s = 10.0
         msg.header.stamp.nanosec = 1_000_000
         node._on_odom(msg)
         assert len(sent) == 1
@@ -335,9 +337,14 @@ def test_node_first_alignment_waits_for_hover_above_align_max_abs_z():
         node._px4_yaw_rate = math.radians(60.0)
         feed(3.0)
         assert sent == [] and node._yaw_off is None
-        # ... settled at hover (4.8 m): the first alignment is taken above 1.5 m.
+        # ... slow but only 2 s settled (EKF2 heading still converging): held ...
         node._px4_pos = (0.0, 0.0, -4.8)
         node._px4_yaw_rate = math.radians(1.0)
+        node._yaw_still_s = 2.0
+        feed(4.8)
+        assert sent == [] and node._yaw_off is None
+        # ... settled for 6 s at hover (4.8 m): first alignment above 1.5 m.
+        node._yaw_still_s = 6.0
         feed(4.8)
         assert node._yaw_off is not None
         assert len(sent) == 1
@@ -349,6 +356,48 @@ def test_node_first_alignment_waits_for_hover_above_align_max_abs_z():
         assert len(sent) == 1
         feed(4.8, x_ov=50.1)
         assert node._yaw_off is None and len(sent) == 1
+    finally:
+        node.destroy_node()
+        if ctx_owner:
+            rclpy.shutdown()
+
+
+def test_node_tracks_yaw_still_time_from_local_position():
+    """_on_local_position measures how long the heading rate stayed below the threshold."""
+    rclpy = pytest.importorskip('rclpy')
+    from px4_msgs.msg import VehicleLocalPosition
+    from drone_localization.vision_px4_bridge import VisionPx4Bridge
+
+    ctx_owner = not rclpy.ok()
+    if ctx_owner:
+        rclpy.init()
+    node = VisionPx4Bridge()
+    try:
+        assert node.get_parameter('align_min_still_s').value == 6.0
+
+        def lp(ts_s, heading_deg):
+            m = VehicleLocalPosition()
+            m.timestamp = int(ts_s * 1e6)
+            m.heading = math.radians(heading_deg)
+            m.xy_valid = m.z_valid = True
+            node._on_local_position(m)
+
+        for i in range(0, 31):
+            lp(i * 0.1, 0.0)
+        assert node._yaw_still_s == pytest.approx(3.0)
+        lp(3.1, 5.0)  # 50 deg/s: resets
+        assert node._yaw_still_s == 0.0
+        lp(3.2, 5.0)
+        lp(3.3, 5.0)
+        assert node._yaw_still_s == pytest.approx(0.2)
+        # A 5 s gap in the stream (heading differs by only 3 deg over it, which
+        # would look like 0.6 deg/s) must not count as stillness.
+        lp(8.3, 8.0)
+        assert node._yaw_still_s == 0.0
+        assert node._px4_yaw_rate is None
+        lp(8.4, 8.0)
+        lp(8.5, 8.0)
+        assert node._yaw_still_s == pytest.approx(0.2)
     finally:
         node.destroy_node()
         if ctx_owner:

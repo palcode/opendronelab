@@ -205,6 +205,7 @@ def test_node_stops_on_ground_and_resumes_in_air():
         node._px4_xy_valid = node._px4_z_valid = True
         node._px4_heading = 0.0
         node._px4_yaw_rate = 0.0
+        node._yaw_still_s = 10.0
         node._lp_rx_ns = node.get_clock().now().nanoseconds
         k = [0]
 
@@ -261,6 +262,7 @@ def test_node_keeps_publishing_with_sparse_land_and_status_rates():
         node._px4_xy_valid = node._px4_z_valid = True
         node._px4_heading = 0.0
         node._px4_yaw_rate = 0.0
+        node._yaw_still_s = 10.0
         node._landed, node._maybe_landed, node._armed = False, False, True
         for i in range(40):
             now = node.get_clock().now().nanoseconds

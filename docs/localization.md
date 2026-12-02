@@ -666,9 +666,14 @@ horizontal vector by another 7.8 deg. 92.6 + 7.8 + 3.4 = 103.8 deg, matching
 the EKF. In the air the EKF heading is pulled to GPS velocity: median error
 0.6-1.2 deg after 5 s on GPS-only flights of both worlds. The earlier ~10 deg
 in-air error of the EV flights came from the rotated EV frame pulling yaw
-(EV_CTRL 7/3), not from the magnetometer. The bridge now takes its first
-alignment at hover (EKF heading already GPS-corrected), which is why the EV
-frame no longer inherits the 14 deg.
+(EV_CTRL 7/3), not from the magnetometer. The bridge therefore must not take its first
+alignment on the ground or in the first seconds after takeoff: it waits until
+the EKF heading has settled (see `align_min_still_s` below). Measured in
+SITL (2026-12-02): EKF heading minus GT is 14 deg on the ground, 56 deg right
+after liftoff (EKF yaw reset), 35 deg at 3.5 s, 5 deg at 8 s and 0 deg
+after about 15 s, with a low yaw rate from 3 s on, so a rate threshold alone
+is not enough. The cause of the 14 deg itself is still open as a model/config
+issue (see above); the in-air GPS correction hides it.
 
 | Scenario | old scheme 3 | new scheme 3 | new scheme 2 (no profile) |
 |---|---|---|---|
@@ -831,7 +836,14 @@ PX4 clock minus OV message age on the sim clock. Re-aligns if OV jumps by
 (the first one, or after an OV jump) is allowed only when
 `|d(heading)/dt|` is at or below `align_max_yaw_rate_deg_s` (default 5 deg/s);
 missing yaw rate fails closed, and a negative threshold disables the freeze
-(ODL-146). The very first alignment is exempt from the `align_max_abs_z`
+(ODL-146). The rate must also have stayed at or below the threshold for
+`align_min_still_s` (default 6 s; 0 disables): after takeoff EKF2 resets and
+then converges its heading for several seconds at a low rate, and a take in
+that window locks a heading 35 deg off into the EV frame, which EKF2 then
+follows (xy RMS 5.1 m in that case). A rate is only trusted between
+consecutive local-position samples at most 0.25 s apart; a gap in that stream
+counts as unknown, not as still (an alignment taken across such a gap was
+the cause of two failed EV test flights). The very first alignment is exempt from the `align_max_abs_z`
 limit (ODL-146): OpenVINS starts during the climb and the takeoff yaw
 (20-140 deg/s) lasts until about 4 m, so the first take happens once the yaw
 rate is at or below the threshold, e.g. hovering at waypoint 0 at 5 m. A
