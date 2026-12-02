@@ -18,7 +18,7 @@ evo==1.38.1
 matplotlib==3.11.2
 pillow==13.0.0
 PyYAML==6.0.4
-packaging==26.3
+packaging==26.4
 protobuf==7.36.2
 flatbuffers==25.12.19
 sympy==1.14.0
