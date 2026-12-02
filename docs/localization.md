@@ -805,8 +805,13 @@ PX4 clock minus OV message age on the sim clock. Re-aligns if OV jumps by
 (the first one, or after an OV jump) is allowed only when
 `|d(heading)/dt|` is at or below `align_max_yaw_rate_deg_s` (default 5 deg/s);
 missing yaw rate fails closed, and a negative threshold disables the freeze
-(ODL-146). Once yaw is set it is kept; only translation is refreshed while
-landed. Default `EKF2_EV_CTRL` remains **0**.
+(ODL-146). The very first alignment is exempt from the `align_max_abs_z`
+limit (ODL-146): OpenVINS starts during the climb and the takeoff yaw
+(20-140 deg/s) lasts until about 4 m, so the first take happens once the yaw
+rate is at or below the threshold, e.g. hovering at waypoint 0 at 5 m. A
+re-align after an OV jump still needs `|z_ned| <= align_max_abs_z`. Once yaw
+is set it is kept; only translation is refreshed while landed. Default
+`EKF2_EV_CTRL` remains **0**.
 
 **Velocity frame:** the OpenVINS `odomimu` twist is in the IMU (body) frame.
 The bridge rotates it into the OV world frame with the odometry orientation,
@@ -823,8 +828,11 @@ while PX4 reports armed and not landed / maybe_landed
 (`/fmu/out/vehicle_land_detected`, `/fmu/out/vehicle_status_v1`) and the
 OpenVINS input is healthy: OV sample gap <= `max_input_gap_s` (0.5 s),
 `vehicle_local_position` younger than `max_local_position_age_s` (0.5 s),
-land/arming state younger than `max_land_state_age_s` (0.5 s; otherwise
-treated as "no land/arming state yet", fail closed), odomimu position
+land/arming state younger than `max_land_state_age_s` (2.0 s; otherwise
+treated as "no land/arming state yet", fail closed; PX4 1.17 sends
+`vehicle_land_detected` only on change or at 1 Hz and `vehicle_status` at
+2 Hz, so a 0.5 s limit tripped every second and no EV was ever published in
+the air, found by the nightly validation on 2026-12-02), odomimu position
 variance <= `max_position_variance` (1.0 m²) and OV speed <=
 `max_speed_mps` (15 m/s). It resumes after `resume_healthy_s` (1.0 s) of
 healthy airborne samples and bumps `reset_counter`. While landed it re-aligns

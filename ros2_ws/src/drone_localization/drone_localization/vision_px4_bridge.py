@@ -24,6 +24,13 @@ North, which fights GPS and destabilizes OFFBOARD. This bridge:
    negative threshold disables the freeze. Once yaw is set it is kept;
    only translation is refreshed while landed. This avoids locking in a
    heading sample during the takeoff yaw (ODL-146).
+   The very first alignment is also allowed above align_max_abs_z (ODL-146):
+   OpenVINS only starts publishing during the climb, and the takeoff yaw
+   (20-140 deg/s) outlasts the first 1.5 m, so with the freeze alone the
+   baseline square would never align before waypoint 0 and nothing would be
+   published in the air. Once the yaw rate is at or below the threshold
+   (e.g. hovering at waypoint 0) the first alignment is taken at any height.
+   A re-alignment after an OV jump still needs |z| <= align_max_abs_z.
 3. Stamps VehicleOdometry with the PX4 clock domain (from local_position),
    with timestamp_sample corrected by the OpenVINS message age on the sim clock.
 
@@ -58,7 +65,12 @@ airborne samples, with reset_counter bumped so EKF2 treats it as a new EV
 segment. While landed the translation is re-aligned to PX4 on every sample
 (yaw kept), so slow OV drift on the ground is absorbed before the next
 takeoff. Until land and arming state have been received, or those messages
-are older than max_land_state_age_s, nothing is published (fail closed).
+are older than max_land_state_age_s (default 2.0 s), nothing is published
+(fail closed). PX4 1.17 publishes vehicle_land_detected only on change or at
+1 Hz and vehicle_status at 2 Hz, and the age is measured at receive time, so
+the limit must stay above the 1 Hz heartbeat plus jitter (a 0.5 s limit
+tripped about every second in steady flight and kept the resume window from
+ever completing: 0 EV published in the air; found by the nightly validation).
 A max_* value <= 0 disables that check; ev_gate_enable:=false restores
 the old always-publish behaviour.
 
@@ -254,7 +266,7 @@ class EvPublishGate:
                  publish_on_ground: bool = False,
                  max_input_gap_s: float = 0.5,
                  max_local_position_age_s: float = 0.5,
-                 max_land_state_age_s: float = 0.5,
+                 max_land_state_age_s: float = 2.0,
                  max_position_variance: float = 1.0,
                  max_speed_mps: float = 15.0,
                  resume_healthy_s: float = 1.0) -> None:
@@ -354,7 +366,8 @@ class VisionPx4Bridge(Node):
         self.declare_parameter('publish_on_ground', False)
         self.declare_parameter('max_input_gap_s', 0.5)
         self.declare_parameter('max_local_position_age_s', 0.5)
-        self.declare_parameter('max_land_state_age_s', 0.5)
+        # Must exceed PX4's 1 Hz land_detected heartbeat (see module doc).
+        self.declare_parameter('max_land_state_age_s', 2.0)
         self.declare_parameter('max_position_variance', 1.0)  # m^2
         self.declare_parameter('max_speed_mps', 15.0)
         self.declare_parameter('resume_healthy_s', 1.0)
@@ -411,6 +424,7 @@ class VisionPx4Bridge(Node):
         self._dropped_nonfinite = 0
         self._dropped_old = 0
         self._yaw_off: Optional[float] = None
+        self._ever_aligned = False
         self._translation: Optional[Tuple[float, float, float]] = None
         self._px4_ts_us: Optional[int] = None
         self._px4_pos: Optional[Tuple[float, float, float]] = None
@@ -486,7 +500,9 @@ class VisionPx4Bridge(Node):
         ):
             return False
         # Refuse in-air / post-land divergent re-align (OV can jump tens of meters).
-        if abs(self._px4_pos[2]) > self._align_max_abs_z:
+        # The very first alignment of this node is exempt (ODL-146): OV starts
+        # during the climb and the yaw freeze may hold it until hover.
+        if self._ever_aligned and abs(self._px4_pos[2]) > self._align_max_abs_z:
             return False
         if self._yaw_off is None:
             if not yaw_rate_allows_align(
@@ -516,6 +532,7 @@ class VisionPx4Bridge(Node):
                 self._px4_pos[2] - ov_ned[2],
             )
         self._yaw_off, self._translation = yaw_off, translation
+        self._ever_aligned = True
         if quiet:
             return True
         self.get_logger().info(

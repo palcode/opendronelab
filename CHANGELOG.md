@@ -16,6 +16,10 @@ flight-certified**.
 
 - **Vision-bridge yaw freeze at takeoff (ODL-146).** A new yaw alignment (first take, or after an OV jump) is allowed only when `|d(heading)/dt|` from `vehicle_local_position` is at or below `align_max_yaw_rate_deg_s` (default 5 deg/s, ROS param). Missing or non-finite yaw rate fails closed; a negative threshold disables the freeze. Once yaw is set it is still kept, and translation continues to refresh while landed. This avoids locking in a heading sample during the takeoff turn (~1–1.5° residual on the EV flights).
 
+- **First alignment at any height (ODL-146).** The first vision-bridge alignment is exempt from `align_max_abs_z` (1.5 m) so it can be taken at hover once the yaw rate settles. With the yaw freeze alone, the baseline square never aligned before waypoint 0 and nothing was published in the air. Re-alignment after an OV jump still needs `|z| <= align_max_abs_z`.
+
+- **Land/arming state age limit above PX4's 1 Hz heartbeat (found by the nightly validation, 2026-12-02).** `max_land_state_age_s` defaults to 2.0 s instead of 0.5 s. PX4 1.17 publishes `vehicle_land_detected` on change or at 1 Hz and `vehicle_status` at 2 Hz, so the receive-time age passed 0.5 s about every second, reset the resume window, and `vision_px4_bridge` published 0 EV messages in the air (also with `publish_on_ground`). Tests now send land_detected at 1 Hz and status at 2 Hz.
+
 ### Added
 
 
@@ -39,7 +43,7 @@ flight-certified**.
 
 - **Docs site deploy (GitHub Pages).** `actions/upload-pages-artifact` now runs in the Build job after the private-docs guard; the deploy job only runs `actions/deploy-pages` (plus the dispatch confirm step). Five main pushes (workflow runs 50, 53, 55, 58, 60) failed in deploy-pages v5.0.1 with "Found 1 artifact(s)" then "No artifacts named github-pages", because the just-uploaded pages artifact in the same job was not visible and the only listed artifact was the generic `docs-site` upload from Build. Permissions and the private-docs guard are unchanged. After merge, the push to main retriggers the *whole* workflow (this change touches the workflow file and `docs/`); do not re-run only the failed deploy job of an old run (actions/deploy-pages#418).
 
-- **EV-only caveat and opt-in on-ground publish (ODL-147).** Documented that with `stop_when_landed:=true` the gate publishes nothing until the vehicle is armed and airborne, so an EV-only (GPS off) setup has no horizontal position before takeoff and cannot arm in position or mission mode. New `publish_on_ground` (default `false`) publishes while disarmed or landed but still runs every health check. Land/arming state older than `max_land_state_age_s` (0.5 s) fails closed as "no land/arming state yet". Arming uses `VehicleStatus.ARMING_STATE_ARMED`. The resume wait is logged at info as "waiting to resume".
+- **EV-only caveat and opt-in on-ground publish (ODL-147).** Documented that with `stop_when_landed:=true` the gate publishes nothing until the vehicle is armed and airborne, so an EV-only (GPS off) setup has no horizontal position before takeoff and cannot arm in position or mission mode. New `publish_on_ground` (default `false`) publishes while disarmed or landed but still runs every health check. Land/arming state older than `max_land_state_age_s` (2.0 s since the ODL-146 follow-up; was 0.5 s) fails closed as "no land/arming state yet". Arming uses `VehicleStatus.ARMING_STATE_ARMED`. The resume wait is logged at info as "waiting to resume".
 
 - **`build-workspace.sh` pin stamp (ODL-124).** If this run just moved or linked the `px4_msgs` source into `src/` and the existing install has no commit stamp, the script now stops with a rebuild message instead of writing the pin stamp before a successful build of that source.
 

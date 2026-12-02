@@ -293,3 +293,63 @@ def test_node_holds_yaw_alignment_when_yawing():
         node.destroy_node()
         if ctx_owner:
             rclpy.shutdown()
+
+
+def test_node_first_alignment_waits_for_hover_above_align_max_abs_z():
+    """Takeoff yaw outlasts the first 1.5 m; the first take happens at hover (ODL-146)."""
+    q = _q_yaw(0.0)
+    rclpy = pytest.importorskip('rclpy')
+    from nav_msgs.msg import Odometry
+    from drone_localization.vision_px4_bridge import VisionPx4Bridge
+
+    ctx_owner = not rclpy.ok()
+    if ctx_owner:
+        rclpy.init()
+    node = VisionPx4Bridge()
+    try:
+        sent = []
+        node._pub = type('P', (), {'publish': lambda self, m: sent.append(m)})()
+        node._gate_on = False
+        node._px4_ts_us = 1_000_000
+        node._px4_xy_valid = node._px4_z_valid = True
+        node._px4_heading = 0.0
+        k = [0]
+
+        def feed(z_up, x_ov=0.0):
+            m = Odometry()
+            k[0] += 1
+            m.header.stamp.sec, m.header.stamp.nanosec = 1, k[0] * 1_000_000
+            o = m.pose.pose.orientation
+            o.x, o.y, o.z, o.w = q
+            m.pose.pose.position.x = x_ov
+            m.pose.pose.position.z = z_up
+            node._on_odom(m)
+
+        # Climb with takeoff yaw: held by the yaw freeze at 0.8 m ...
+        node._px4_pos = (0.0, 0.0, -0.8)
+        node._px4_yaw_rate = math.radians(110.0)
+        feed(0.8)
+        assert sent == [] and node._yaw_off is None
+        # ... still yawing at 3 m ...
+        node._px4_pos = (0.0, 0.0, -3.0)
+        node._px4_yaw_rate = math.radians(60.0)
+        feed(3.0)
+        assert sent == [] and node._yaw_off is None
+        # ... settled at hover (4.8 m): the first alignment is taken above 1.5 m.
+        node._px4_pos = (0.0, 0.0, -4.8)
+        node._px4_yaw_rate = math.radians(1.0)
+        feed(4.8)
+        assert node._yaw_off is not None
+        assert len(sent) == 1
+        assert abs(float(sent[0].position[2]) + 4.8) < 1e-6
+        # An OV jump in the air clears the alignment; re-align is still
+        # refused above align_max_abs_z (only the first take is exempt).
+        feed(4.8, x_ov=50.0)
+        assert node._yaw_off is None
+        assert len(sent) == 1
+        feed(4.8, x_ov=50.1)
+        assert node._yaw_off is None and len(sent) == 1
+    finally:
+        node.destroy_node()
+        if ctx_owner:
+            rclpy.shutdown()
