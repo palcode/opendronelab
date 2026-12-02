@@ -25,6 +25,7 @@ flight-certified**.
 
 ### Added
 
+- **Proposed `fw_mission` regression gates (MAS-11, report-only).** From the five recorded v2 flights (2026-11-13, bags `20261113_{213305,213812,214319,214820,215321}`), re-scored under `scoring_version` 2 with no new flights (Umeyama / origin RMSE unchanged). Rule `round_up(max(mean + 3σ, 1.5 × worst))`: EKF2 xy 2.27 m, 3D 2.29 m, origin H 2.54 m, origin V 0.45 m, plus `samples_min` 6000 (`floor(0.8 × min samples, to 100)`). These sit under `scenarios.fw_mission.proposed` and are looser than the inherited official defaults, so they are not copied onto the official keys: `judge-regression.py` records `proposed_pass` / `proposed_checks` and does not use them for `pass`, `pass_at_1`, or overall verdicts. `fw_mission` stays `non_gating` and opt-in. v1 (superseded geometry) is excluded. Details in `docs/simulation-guide.md`.
 
 - **CI test-list guard.** `test_ci_test_lists.py` (run in CI and in `run-regression.sh`) fails if a headless unit test is missing from the explicit list in `.github/workflows/ci.yml`, or if any first-party unit test is missing from the harness list. `test_scoring_alignment.py` is now in the CI list. Ament copyright/flake8/pep257 stubs stay out of both lists.
 

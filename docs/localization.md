@@ -1111,6 +1111,8 @@ Three seeded flights per scenario (`GZ_SEED=1234`, VIO shadow, `EKF2_EV_CTRL=0`,
 GstCamera off, no raw camera). Calibration dir:
 `/data/results/threshold_cal_20261109/`. Formula per metric:
 `round_up(max(mean + 3σ, 1.5 × worst))`, never looser than the previous gate.
+The same rule is used for the report-only `fw_mission` proposal (MAS-11);
+see the end of this section and docs/simulation-guide.md "fw_mission v2".
 
 | Scenario | Rep | EKF2 xy / 3D | VIO xy / 3D | Origin H / V | Notes |
 |----------|-----|--------------|-------------|--------------|-------|
@@ -1229,3 +1231,21 @@ fail is doing its job. Options for Pallab: (a) mark `low_texture`
 gating and accept that regression fails overall about 4 runs in 5 until a
 low_texture VIO fix lands. Don't tighten the baseline, faster_motion or wind
 gates from N=5 alone.
+
+## Proposed `fw_mission` gates (MAS-11, 2026-12-02 Asia/Calcutta)
+
+Report-only. Official `fw_mission` checks still use the inherited EKF2
+defaults (0.60 / 0.62 / 0.60 / 0.13 m, 500 samples). The scenario stays
+`non_gating`. `judge-regression.py` emits `proposed_pass` /
+`proposed_checks` against the numbers below and does not use them for
+`pass`, `pass_at_1`, or any overall verdict.
+
+Proposed (v2 N=5 bags from 2026-11-13, re-scored under `scoring_version`
+2 with no new flights; numbers unchanged from the original summaries):
+xy 2.27 m, 3D 2.29 m, origin H 2.54 m, origin V 0.45 m, samples 6000.
+V1 and the v1 warmup are excluded (superseded approach geometry). VIO
+is not scored. Copying these onto the official scenario keys would
+change this scenario's verdict from FAIL to PASS; that is Pallab's
+decision. Details and supplemental tracking / airspeed distributions:
+docs/simulation-guide.md "fw_mission v2".
+

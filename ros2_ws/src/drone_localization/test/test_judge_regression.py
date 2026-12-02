@@ -877,3 +877,101 @@ def test_scoring_version_mismatch_printed_on_stderr(judge_mod, tmp_path, capsys)
     saved = __import__('json').loads(out.read_text())
     assert saved['pass'] is True
     assert 'scoring_version_warning' in saved
+
+
+def _fw_v2_summary():
+    """Recorded fw_mission v2 r1 (bag 20261113_213305), typical healthy run."""
+    return {
+        'mission': 'success',
+        'ov_published': False,
+        'score_vio': False,
+        'vio_init_timeout': False,
+        'vio_init_retries': 0,
+        'vio_init_attempts': 1,
+        'ekf2_umeyama_xy_rmse': 1.487011,
+        'ekf2_umeyama_3d_rmse': 1.494911,
+        'ekf2_origin_h_rmse': 1.6677427800267728,
+        'ekf2_origin_v_rmse': 0.23054081570203175,
+        'ekf2_origin_samples': 7659,
+        'scoring_version': 2,
+    }
+
+
+def test_scenario_thresholds_strips_proposed(judge_mod, thresholds):
+    sc = judge_mod.scenario_thresholds(thresholds, 'fw_mission')
+    assert 'proposed' not in sc
+    # Official verdict still uses the inherited defaults.
+    assert sc['ekf2_umeyama_xy_rmse_max'] == 0.60
+    assert sc['ekf2_umeyama_3d_rmse_max'] == 0.62
+    assert sc['ekf2_origin_h_rmse_max'] == 0.60
+    assert sc['ekf2_origin_v_rmse_max'] == 0.13
+    assert sc['ekf2_origin_samples_min'] == 500
+    assert sc['non_gating'] is True
+    prop = judge_mod.proposed_thresholds(thresholds, 'fw_mission')
+    assert prop is not None
+    assert prop['ekf2_umeyama_xy_rmse_max'] == 2.27
+    assert prop['ekf2_origin_samples_min'] == 6000
+    # Scenarios with no proposed block.
+    assert judge_mod.proposed_thresholds(thresholds, 'baseline') is None
+    assert judge_mod.proposed_thresholds(thresholds, 'mc_gps') is None
+
+
+def test_fw_mission_proposed_gates_are_report_only(judge_mod, thresholds):
+    """Healthy v2 numbers FAIL official defaults, PASS proposed, stay non_gating.
+
+    overall_all_scenarios still follows official pass, so promoting the
+    proposed numbers is Pallab's decision and does not change main.
+    """
+    summary = _fw_v2_summary()
+    res = judge_mod.judge(summary, thresholds, 'fw_mission')
+    assert res['non_gating'] is True
+    assert res['pass'] is False
+    assert res['pass_at_1'] is False
+    assert res['proposed_pass'] is True
+    official_ekf = {
+        c['name']: c['pass'] for c in res['checks']
+        if c['name'].startswith('ekf2_')
+    }
+    assert official_ekf['ekf2_umeyama_xy_rmse'] is False
+    assert official_ekf['ekf2_umeyama_3d_rmse'] is False
+    assert official_ekf['ekf2_origin_h_rmse'] is False
+    assert official_ekf['ekf2_origin_v_rmse'] is False
+    assert official_ekf['ekf2_origin_samples'] is True
+    proposed_ekf = {
+        c['name']: c['pass'] for c in res['proposed_checks']
+        if c['name'].startswith('ekf2_')
+    }
+    assert all(proposed_ekf.values())
+    # Official applied thresholds must not be the proposed numbers.
+    applied = res['thresholds_applied']
+    assert applied['ekf2_umeyama_xy_rmse_max'] == 0.60
+    assert 'proposed' not in applied
+    assert res['proposed_thresholds_applied']['ekf2_umeyama_xy_rmse_max'] == 2.27
+    # overall* ignore proposed_pass.
+    gating = {'pass': True, 'pass_at_1': True, 'non_gating': False}
+    overall = judge_mod.overall_verdicts(True, [gating, res], 2)
+    assert overall['overall'] is True
+    assert overall['overall_all_scenarios'] is False
+
+
+def test_fw_mission_proposed_gates_still_fail_a_dropout(judge_mod, thresholds):
+    """v1-style GNSS dropout (~5 m xy) fails both official and proposed."""
+    summary = dict(_fw_v2_summary(),
+                   ekf2_umeyama_xy_rmse=5.107984,
+                   ekf2_umeyama_3d_rmse=5.110863,
+                   ekf2_origin_h_rmse=5.391609,
+                   ekf2_origin_v_rmse=0.168899,
+                   ekf2_origin_samples=6388)
+    res = judge_mod.judge(summary, thresholds, 'fw_mission')
+    assert res['pass'] is False
+    assert res['proposed_pass'] is False
+    failed = {c['name'] for c in res['proposed_checks'] if not c['pass']}
+    assert 'ekf2_umeyama_xy_rmse' in failed
+    assert 'ekf2_umeyama_3d_rmse' in failed
+    assert 'ekf2_origin_h_rmse' in failed
+
+
+def test_proposed_absent_on_scenarios_without_block(judge_mod, thresholds):
+    res = judge_mod.judge(_healthy_summary(), thresholds, 'baseline')
+    assert 'proposed_pass' not in res
+    assert 'proposed_checks' not in res

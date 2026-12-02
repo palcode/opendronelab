@@ -473,7 +473,9 @@ removing bags needs Pallab's explicit OK.
 Approved by Pallab 2026-11-13 ~20:34 Asia/Calcutta: stock `gz_rc_cessna`
 (SYS_AUTOSTART 4003), programmatic PX4 Auto Mission, EKF2-only, `non_gating`,
 opt-in (`SKIP_PYTEST=1 SCENARIOS=fw_mission ./scripts/run-regression.sh`).
-No image rebuild, no PX4 source edits.
+No image rebuild, no PX4 source edits. Official EKF2 limits stay the inherited
+defaults. Proposed FW-specific gates (MAS-11) are report-only until Pallab
+approves; see "fw_mission v2" below.
 
 - **World:** `worlds/default.sdf` is the stock PX4 v1.17 `default` world,
   vendored byte-identical (sha256 `457a363a…`) so `WORLD=default` works with
@@ -544,7 +546,7 @@ written (never loosen). Pallab to decide: (a) smooth the approach in
 separately, and/or (d) compensate the GT/EKF2 time offset for fast vehicles
 (would need applying to MC too, or FW only).
 
-### fw_mission v2 N=5 (2026-11-13 Asia/Calcutta, at `b0f0e7a`) — gates NOT set
+### fw_mission v2 N=5 (2026-11-13 Asia/Calcutta, at `b0f0e7a`) — proposed gates (MAS-11)
 
 Downwind/base/final pattern. `GZ_SEED=1234`, GstCamera off, `EKF2_EV_CTRL=0`,
 `FW_LND_USETER=0`. Results
@@ -573,7 +575,71 @@ Fingerprint `0818407e823c…` (unchanged pre-ODL-92 world-only hash).
   of GT, mean along-track error +1.36 to +1.42 m at ~13.2 m/s). Removing it
   would cut xy RMSE from ~1.67 to ~0.93 m (origin-aligned), i.e. **~68–69 %
   of the mean-square xy error**. Not compensated (Pallab, 2026-11-13).
-- **Calibration rule:** xy 2.27 / 3D 2.29 / H 2.54 / V 0.45 m. All are looser
-  than the 0.60 / 0.62 / 0.60 / 0.13 m defaults `fw_mission` inherits, so **no
-  gate was written**. `fw_mission` stays `non_gating` and opt-in; the judge
-  reports FAIL against the defaults on every run.
+- **Calibration rule** (same as 2026-11-09: `round_up(max(mean + 3σ, 1.5 ×
+  worst), 2 dp)`): xy 2.27 / 3D 2.29 / H 2.54 / V 0.45 m. `1.5 × worst`
+  dominates (run-to-run σ is only ~0.02–0.04 m). All five are looser than
+  the inherited official defaults (0.60 / 0.62 / 0.60 / 0.13 m), so they
+  must not be copied onto the official keys until Pallab approves — that
+  would change this scenario's verdict from FAIL to PASS. No existing
+  official or default gate is loosened.
+
+#### Proposed gates (report-only, MAS-11, 2026-12-02 Asia/Calcutta)
+
+Written under `scenarios.fw_mission.proposed` in
+`config/regression_thresholds.yaml`. `judge-regression.py` records
+`proposed_pass` / `proposed_checks` and does **not** use them for `pass`,
+`pass_at_1`, `overall`, or `overall_all_scenarios`. The official verdict
+still uses the inherited defaults, still FAILs every healthy v2 run, and
+`fw_mission` stays `non_gating` and opt-in.
+
+| Proposed key | Value | v2 min–max | mean ± σ | mean+3σ | 1.5×worst |
+|---|---|---|---|---|---|
+| `ekf2_umeyama_xy_rmse_max` | **2.27 m** | 1.458–1.509 | 1.488 ± 0.020 | 1.549 | 2.263 |
+| `ekf2_umeyama_3d_rmse_max` | **2.29 m** | 1.465–1.521 | 1.497 ± 0.022 | 1.562 | 2.282 |
+| `ekf2_origin_h_rmse_max` | **2.54 m** | 1.630–1.691 | 1.668 ± 0.024 | 1.739 | 2.536 |
+| `ekf2_origin_v_rmse_max` | **0.45 m** | 0.200–0.297 | 0.234 ± 0.038 | 0.346 | 0.445 |
+| `ekf2_origin_samples_min` | **6000** | 7553–7743 | 7631 ± 77 | — | `floor(0.8 × min, to 100)` = 6000 |
+
+**Data and why no new flights.** The calibration set is only the current
+v2 landing pattern (Pallab option (a)). Bags
+`/data/bags/20261113_{213305,213812,214319,214820,215321}`. Re-scored on
+2026-12-02 under `scoring_version` 2 (current `localization_metrics`,
+including the ODL-118/119 origin-offset and interpolation change):
+Umeyama and origin RMSE match the original summaries to the recorded
+precision, so the 2026-11-13 numbers stand and no confirmation flight was
+flown. The scenario fingerprint has since moved with scheme 3 / MODEL
+hashing (`0818407e…` → `cb0efce8…`); the world, mission geometry and
+flight profile did not. No `fw_mission` flight exists after 2026-11-13
+through 2026-12-02.
+
+**Excluded (must not set the gate):**
+
+- v1 N=5 at `60c930f` (bags `20261113_{205646,210107,210528,211000,211421}`)
+  and the v1 warmup `20261113_205127`. The 180° / 200 m final geometry is
+  superseded; 2/5 v1 runs had a GNSS-fusion dropout (xy 5.11 and 7.13 m)
+  that would fail the proposed 2.27 m xy gate. The warmup origin V
+  (0.468 m) would also fail the proposed 0.45 m V gate.
+- VIO: not scored (`score_vio: false`, `ov_published: false`). No VIO
+  gate is proposed.
+
+**Supplemental metrics (not in `summary.json`, not judged, no proposed
+gate).** Computed from the same five v2 bags (GT vs the v2 waypoint
+polyline plus the 60 m loiter; inertial speed from GT position diffs
+because the bags have no airspeed topic; still-air SITL ≈ airspeed). A
+current-leg / NPFG tracker is not logged, so geometric cross-track has a
+repeatable ~73 m spike on the loiter-to-downwind transition even after
+the runway and loiter-inbound legs are included. These are for context
+only; wiring them into the judge would be a separate scoring change.
+
+| Metric | v2 min–max | mean ± σ | Notes |
+|---|---|---|---|
+| Cross-track RMSE (horizontal, full airborne) | 12.58–12.74 m | 12.65 ± 0.06 m | Inflated by the loiter-exit spike |
+| Cross-track max | 72.93–73.06 m | 72.97 ± 0.05 m | Same place every run (~t+84 s, n≈168, e≈−79 m) |
+| Altitude error RMSE vs path alt | 3.21–3.42 m | 3.29 ± 0.10 m | Includes climb, loiter and the glide |
+| Altitude error max abs | 14.19–14.85 m | 14.46 ± 0.28 m | |
+| Inertial speed, all airborne, mean | 13.17–13.37 m/s | 13.29 ± 0.08 m/s | EKF2 velocity mean ~14.0 m/s |
+| Inertial speed, AGL ≥ 20 m, mean | 13.88–14.06 m/s | 13.99 ± 0.07 m/s | Cruise / pattern; min ~8.6, max ~16.7 m/s |
+
+The remaining ~16–17 m origin-H peak is the base→final mag heading
+realignment (see above), not path-tracking. The ~1.5 m xy RMSE is still
+mostly the uncompensated 0.10–0.105 s timing lag.

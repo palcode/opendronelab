@@ -53,10 +53,33 @@ def _count(x) -> bool:
 
 
 def scenario_thresholds(thresholds: dict, scenario: str) -> dict:
-    """defaults + per-scenario overrides, as applied by judge()."""
+    """defaults + per-scenario overrides, as applied by judge().
+
+    A scenario ``proposed:`` mapping is metadata for report-only checks and
+    is not merged into the official thresholds (see proposed_thresholds()).
+    """
     defaults = dict(thresholds.get('defaults') or {})
     sc = dict(defaults)
     sc.update((thresholds.get('scenarios') or {}).get(scenario) or {})
+    sc.pop('proposed', None)
+    return sc
+
+
+def proposed_thresholds(thresholds: dict, scenario: str):
+    """Official merged thresholds with a scenario ``proposed:`` overlay, or None.
+
+    Report-only (MAS-11). Official ``pass`` / ``pass_at_1`` / overall* still
+    use scenario_thresholds() and ignore this overlay, so writing proposed
+    numbers does not change verdicts until they are copied onto the official
+    keys (Pallab's decision).
+    """
+    raw = (thresholds.get('scenarios') or {}).get(scenario) or {}
+    proposed = raw.get('proposed')
+    if not isinstance(proposed, dict) or not proposed:
+        return None
+    sc = scenario_thresholds(thresholds, scenario)
+    sc.update(proposed)
+    sc.pop('proposed', None)
     return sc
 
 
@@ -139,28 +162,29 @@ def scoring_version_mismatch(summary: dict, thresholds: dict):
             f'thresholds scoring_version={expected}')
 
 
-def judge(summary: dict, thresholds: dict, scenario: str) -> dict:
-    sc = scenario_thresholds(thresholds, scenario)
-    known = scenario in (thresholds.get('scenarios') or {})
-    # EKF2-only scenarios (score_vio: false, e.g. mc_gps on gz_x500): no
-    # OpenVINS runs, so drop the inherited VIO defaults and the OV truth
-    # check. EKF2 / mission checks still apply.
+def _prepare_score_vio(sc: dict) -> bool:
+    """Drop inherited VIO keys on EKF2-only scenarios; return score_vio."""
     score_vio = bool(sc.get('score_vio', True))
     if not score_vio:
         for k in VIO_THRESHOLD_KEYS:
             sc.pop(k, None)
         sc['ov_published'] = False
+    elif sc.get('vio_origin_samples_min') is None \
+            and sc.get('ov_published', True) and not sc.get('non_gating', False):
+        # Every gated VIO scenario needs a min scored-sample count, so a run
+        # with ov_published=true but an empty airborne mask still fails.
+        # vio_origin_samples_min normally comes from defaults; if a
+        # scenario/defaults ever drop it, fall back to >= 1.
+        sc['vio_origin_samples_min'] = 1
+    return score_vio
 
+
+def collect_checks(summary: dict, sc: dict) -> list:
+    """Metric / mission / retry checks against already-merged ``sc``."""
     checks = []
 
     def add(name, ok, detail):
         checks.append({'name': name, 'pass': bool(ok), 'detail': detail})
-
-    # An unknown or null scenario used to be judged on the defaults alone
-    # and could pass (ODL-127). It is a failed check now.
-    if not known:
-        add('scenario', False,
-            f'unknown scenario {scenario!r}: no entry in thresholds scenarios')
 
     mission = summary.get('mission')
     add('mission', mission == sc.get('mission', 'success'),
@@ -193,13 +217,6 @@ def judge(summary: dict, thresholds: dict, scenario: str) -> dict:
     min_check('ekf2_origin_samples', 'ekf2_origin_samples_min')
     max_check('vio_umeyama_xy_rmse', 'vio_umeyama_xy_rmse_max')
     max_check('vio_umeyama_3d_rmse', 'vio_umeyama_3d_rmse_max')
-    # Every gated VIO scenario needs a min scored-sample count, so a run with
-    # ov_published=true (estimate_count>0) but an empty airborne mask
-    # (num_samples=0) still fails. vio_origin_samples_min normally comes from
-    # defaults; if a scenario/defaults ever drop it, fall back to >= 1.
-    if score_vio and sc.get('vio_origin_samples_min') is None \
-            and sc.get('ov_published', True) and not sc.get('non_gating', False):
-        sc['vio_origin_samples_min'] = 1
     min_check('vio_origin_samples', 'vio_origin_samples_min')
 
     retries = retries_used(summary)
@@ -223,6 +240,29 @@ def judge(summary: dict, thresholds: dict, scenario: str) -> dict:
             ok = _finite(used) and int(used) <= int(retries_max)
             add('vio_init_retries', ok,
                 f"{used} <= {retries_max}" if _finite(used) else f"{used} (not finite)")
+    return checks
+
+
+def judge(summary: dict, thresholds: dict, scenario: str) -> dict:
+    sc = scenario_thresholds(thresholds, scenario)
+    known = scenario in (thresholds.get('scenarios') or {})
+    # EKF2-only scenarios (score_vio: false, e.g. mc_gps on gz_x500): no
+    # OpenVINS runs, so drop the inherited VIO defaults and the OV truth
+    # check. EKF2 / mission checks still apply.
+    score_vio = _prepare_score_vio(sc)
+
+    checks = []
+
+    def add(name, ok, detail):
+        checks.append({'name': name, 'pass': bool(ok), 'detail': detail})
+
+    # An unknown or null scenario used to be judged on the defaults alone
+    # and could pass (ODL-127). It is a failed check now.
+    if not known:
+        add('scenario', False,
+            f'unknown scenario {scenario!r}: no entry in thresholds scenarios')
+
+    checks.extend(collect_checks(summary, sc))
 
     # Report-only VIO pose-jump diagnostic (ODL-86). Never included in
     # ``checks`` and never changes pass / pass_at_1 / the 0.70 gate.
@@ -255,6 +295,10 @@ def judge(summary: dict, thresholds: dict, scenario: str) -> dict:
     passed = all(c['pass'] for c in checks)
     non_gating = bool(sc.get('non_gating', False))
     # pass@1: all checks passed and VIO started on the first attempt.
+    retries = retries_used(summary)
+    bad_retries = invalid_retry_fields(summary)
+    missing_retries = retries is None
+    fingerprinted = summary.get('scenario_fingerprint') is not None
     if bad_retries or (missing_retries and fingerprinted):
         pass_at_1 = False
     else:
@@ -271,6 +315,15 @@ def judge(summary: dict, thresholds: dict, scenario: str) -> dict:
         'summary': summary,
         'thresholds_applied': sc,
     }
+    # Report-only proposed gates (MAS-11). Never included in pass / pass_at_1
+    # / overall / overall_all_scenarios.
+    prop_sc = proposed_thresholds(thresholds, scenario)
+    if prop_sc is not None:
+        _prepare_score_vio(prop_sc)
+        proposed_checks = collect_checks(summary, prop_sc)
+        result['proposed_checks'] = proposed_checks
+        result['proposed_pass'] = all(c['pass'] for c in proposed_checks)
+        result['proposed_thresholds_applied'] = prop_sc
     mismatch = scoring_version_mismatch(summary, thresholds)
     if mismatch:
         result['scoring_version_warning'] = mismatch
@@ -338,6 +391,8 @@ def main() -> int:
         'pass_at_1': result['pass_at_1'],
         'non_gating': result['non_gating'],
     }
+    if 'proposed_pass' in result:
+        printed['proposed_pass'] = result['proposed_pass']
     if result.get('diagnostics'):
         printed['diagnostics'] = result['diagnostics']
     print(json.dumps(printed, indent=2))
