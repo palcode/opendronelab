@@ -46,7 +46,7 @@ def test_publishes_after_resume_window_when_airborne_and_healthy():
     (dict(position_variance=1.5), 'OV position variance'),
     (dict(position_variance=math.nan), 'OV position variance'),
     (dict(speed_mps=20.0), 'OV speed'),
-    (dict(land_state_age_s=0.9), 'no land/arming state yet'),
+    (dict(land_state_age_s=2.5), 'no land/arming state yet'),
     (dict(land_state_age_s=math.inf), 'no land/arming state yet'),
 ])
 def test_each_condition_stops_publishing(over, why):
@@ -116,9 +116,52 @@ def test_defaults_are_conservative():
     assert not g.publish_on_ground
     assert (g.max_input_gap_s, g.max_local_position_age_s, g.max_land_state_age_s,
             g.max_position_variance, g.max_speed_mps, g.resume_healthy_s) == (
-                0.5, 0.5, 0.5, 1.0, 15.0, 1.0)
+                0.5, 0.5, 2.0, 1.0, 15.0, 1.0)
     # Healthy in-air values from the 2026-11-24 EV flights pass.
     assert g.check(**dict(AIR, position_variance=0.06, speed_mps=6.5, input_gap_s=0.004)) is None
+
+
+def _sparse_state_run(gate, seconds=60.0, ov_hz=100.0, land_hz=1.0, status_hz=2.0,
+                      jitter_s=0.1):
+    """Steady flight with PX4's real state rates; age = receive-time age like the node."""
+    t, dt = 0.0, 1.0 / ov_hz
+    land_rx = status_rx = 0.0
+    n = published = 0
+    while t < seconds:
+        if t - land_rx >= 1.0 / land_hz + jitter_s * ((int(t) * 7) % 3 - 1):
+            land_rx = t
+        if t - status_rx >= 1.0 / status_hz:
+            status_rx = t
+        age = max(t - land_rx, t - status_rx)
+        p, _, _ = gate.update(t, **dict(AIR, land_state_age_s=age))
+        if t > 3.0:  # past the first resume window
+            n += 1
+            published += bool(p)
+        t += dt
+    return published / n
+
+
+def test_default_gate_keeps_publishing_with_1hz_land_detected_and_2hz_status():
+    """Hacker 2026-12-02: land_detected at 1 Hz made a 0.5 s age limit trip every second."""
+    assert _sparse_state_run(EvPublishGate()) > 0.99
+
+
+def test_old_half_second_limit_never_published_with_1hz_land_detected():
+    assert _sparse_state_run(EvPublishGate(max_land_state_age_s=0.5)) == 0.0
+
+
+def test_land_state_still_fails_closed_when_messages_stop():
+    g = EvPublishGate(resume_healthy_s=0.0)
+    assert g.update(0.0, **dict(AIR, land_state_age_s=1.2))[0]  # between 1 Hz samples
+    p, reason, _ = g.update(0.1, **dict(AIR, land_state_age_s=2.1))
+    assert not p and reason == 'no land/arming state yet'
+
+
+def test_publish_on_ground_with_1hz_land_detected():
+    g = EvPublishGate(publish_on_ground=True, resume_healthy_s=0.0)
+    for age in (0.1, 0.9, 1.05, 1.4):
+        p, reason, _ = g.update(0.0, **dict(AIR, landed=True, land_state_age_s=age))
+        assert p and reason == '', age
 
 
 def test_odom_position_variance():
@@ -161,6 +204,8 @@ def test_node_stops_on_ground_and_resumes_in_air():
         node._px4_pos = (0.0, 0.0, 0.0)
         node._px4_xy_valid = node._px4_z_valid = True
         node._px4_heading = 0.0
+        node._px4_yaw_rate = 0.0
+        node._yaw_still_s = 10.0
         node._lp_rx_ns = node.get_clock().now().nanoseconds
         k = [0]
 
@@ -177,7 +222,8 @@ def test_node_stops_on_ground_and_resumes_in_air():
         assert sent == []  # no land/arming state yet
         now = node.get_clock().now().nanoseconds
         node._landed, node._maybe_landed, node._armed = True, False, True
-        node._land_rx_ns = node._status_rx_ns = now
+        # PX4 rates: land_detected 1 Hz (0.9 s old), status 2 Hz (0.4 s old).
+        node._land_rx_ns, node._status_rx_ns = now - 900_000_000, now - 400_000_000
         feed(0.5)  # OV drifting on the ground
         assert sent == []
         node._armed = False
@@ -189,6 +235,47 @@ def test_node_stops_on_ground_and_resumes_in_air():
         assert len(sent) == 1 and sent[0].reset_counter == 1
         # The ground re-align absorbed the 0.6 m drift: OV x=0.6 -> PX4 x=0.
         assert all(abs(float(c)) < 1e-6 for c in sent[0].position)
+    finally:
+        node.destroy_node()
+        if ctx_owner:
+            rclpy.shutdown()
+
+
+def test_node_keeps_publishing_with_sparse_land_and_status_rates():
+    """Real node, receive-time ages as PX4 sends them: land_detected 1 Hz, status 2 Hz."""
+    rclpy = pytest.importorskip('rclpy')
+    from nav_msgs.msg import Odometry
+
+    from drone_localization.vision_px4_bridge import VisionPx4Bridge
+
+    ctx_owner = not rclpy.ok()
+    if ctx_owner:
+        rclpy.init()
+    node = VisionPx4Bridge()
+    try:
+        assert node.get_parameter('max_land_state_age_s').value == 2.0
+        sent = []
+        node._pub = type('P', (), {'publish': lambda self, m: sent.append(m)})()
+        node._gate.resume_healthy_s = 0.0
+        node._px4_ts_us = 1_000_000
+        node._px4_pos = (0.0, 0.0, -5.0)
+        node._px4_xy_valid = node._px4_z_valid = True
+        node._px4_heading = 0.0
+        node._px4_yaw_rate = 0.0
+        node._yaw_still_s = 10.0
+        node._landed, node._maybe_landed, node._armed = False, False, True
+        for i in range(40):
+            now = node.get_clock().now().nanoseconds
+            # Worst case just before the next heartbeat: land_detected 0.95 s
+            # old, status 0.45 s old, local position fresh.
+            node._land_rx_ns = now - 950_000_000
+            node._status_rx_ns = now - 450_000_000
+            node._lp_rx_ns = now
+            m = Odometry()
+            m.header.stamp.sec, m.header.stamp.nanosec = 100, (i + 1) * 1_000_000
+            m.pose.pose.orientation.w = 1.0
+            node._on_odom(m)
+        assert len(sent) >= 38
     finally:
         node.destroy_node()
         if ctx_owner:

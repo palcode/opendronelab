@@ -634,6 +634,38 @@ Every scenario on `vio_test` changes fingerprint once; the others do not.
 Results flown on the old `vio_test` are not comparable by fingerprint with
 results on the new one.
 
+#### World magnetic field (dropped, ODL-146, 2026-12-02)
+
+A world `<magnetic_field>` matching PX4's geo_lookup was considered and then
+dropped: Gazebo's magnetometer ignores the world element. A probe world with
+`<magnetic_field>0 5e-05 0</magnetic_field>` (pure north, 50 uT) gave the
+same `gz` magnetometer vector as the stock worlds (field_tesla 0.216, 0.0097,
+0.429 at yaw 90 deg), and `sensor_mag` in the ULog is identical to 4 digits
+with or without the element. The world files are unchanged from `main` and
+scenario fingerprints are unchanged. The ~14 deg on-ground EKF heading minus
+GT yaw therefore has another cause: see "Ground heading offset" below.
+
+**Ground heading offset (open, 2026-12-02).** On the ground EKF2 holds a
+heading 13.8-14.1 deg above GT yaw in every flight (GT yaw 90 deg, EKF
+103.9 deg from the first second). It adds up from the mag measurement: the
+Gazebo field as published through PX4's `gz_bridge` axis mapping reads as a
+heading of 92.6 deg at GT 90 deg (so an apparent declination of -2.6 deg
+versus `EKF2_MAG_DECL` +3.4 deg: about 6 deg), and the persisted
+`CAL_MAG0_XOFF/YOFF/ZOFF` (0.0296, -0.0013, 0.0227 gauss, saved in the SITL
+parameter store, identical in every log since 2026-11-24) tilt the
+horizontal vector by another 7.8 deg. 92.6 + 7.8 + 3.4 = 103.8 deg, matching
+the EKF. In the air the EKF heading is pulled to GPS velocity: median error
+0.6-1.2 deg after 5 s on GPS-only flights. The earlier ~10 deg in-air error
+of the EV flights came from the rotated EV frame pulling yaw (EV_CTRL 7/3),
+not from the magnetometer. The bridge therefore must not take its first
+alignment on the ground or in the first seconds after takeoff: it waits until
+the EKF heading has settled (see `align_min_still_s` below). Measured in
+SITL (2026-12-02): EKF heading minus GT is 14 deg on the ground, 56 deg right
+after liftoff (EKF yaw reset), 35 deg at 3.5 s, 5 deg at 8 s and 0 deg
+after about 15 s, with a low yaw rate from 3 s on, so a rate threshold alone
+is not enough. The cause of the 14 deg itself is still open as a model/config
+issue (see above); the in-air GPS correction hides it.
+
 ### Bring-up
 
 ```bash
@@ -781,7 +813,23 @@ time domain.
 (and optionally velocity), and sets `timestamp` / `timestamp_sample` from the
 PX4 clock minus OV message age on the sim clock. Re-aligns if OV jumps by
 `align_reset_jump_m` (default 5 m), but only while `|z_ned| < align_max_abs_z`
-(default 1.5 m) so post-land OV divergence cannot yank EKF2. Default
+(default 1.5 m) so post-land OV divergence cannot yank EKF2. A new yaw take
+(the first one, or after an OV jump) is allowed only when
+`|d(heading)/dt|` is at or below `align_max_yaw_rate_deg_s` (default 5 deg/s);
+missing yaw rate fails closed, and a negative threshold disables the freeze
+(ODL-146). The rate must also have stayed at or below the threshold for
+`align_min_still_s` (default 6 s; 0 disables): after takeoff EKF2 resets and
+then converges its heading for several seconds at a low rate, and a take in
+that window locks a heading 35 deg off into the EV frame, which EKF2 then
+follows (xy RMS 5.1 m in that case). A rate is only trusted between
+consecutive local-position samples at most 0.25 s apart; a gap in that stream
+counts as unknown, not as still (an alignment taken across such a gap was
+the cause of two failed EV test flights). The very first alignment is exempt from the `align_max_abs_z`
+limit (ODL-146): OpenVINS starts during the climb and the takeoff yaw
+(20-140 deg/s) lasts until about 4 m, so the first take happens once the yaw
+rate is at or below the threshold, e.g. hovering at waypoint 0 at 5 m. A
+re-align after an OV jump still needs `|z_ned| <= align_max_abs_z`. Once yaw
+is set it is kept; only translation is refreshed while landed. Default
 `EKF2_EV_CTRL` remains **0**.
 
 **Velocity frame:** the OpenVINS `odomimu` twist is in the IMU (body) frame.
@@ -799,8 +847,11 @@ while PX4 reports armed and not landed / maybe_landed
 (`/fmu/out/vehicle_land_detected`, `/fmu/out/vehicle_status_v1`) and the
 OpenVINS input is healthy: OV sample gap <= `max_input_gap_s` (0.5 s),
 `vehicle_local_position` younger than `max_local_position_age_s` (0.5 s),
-land/arming state younger than `max_land_state_age_s` (0.5 s; otherwise
-treated as "no land/arming state yet", fail closed), odomimu position
+land/arming state younger than `max_land_state_age_s` (2.0 s; otherwise
+treated as "no land/arming state yet", fail closed; PX4 1.17 sends
+`vehicle_land_detected` only on change or at 1 Hz and `vehicle_status` at
+2 Hz, so a 0.5 s limit tripped every second and no EV was ever published in
+the air, found by the nightly validation on 2026-12-02), odomimu position
 variance <= `max_position_variance` (1.0 m²) and OV speed <=
 `max_speed_mps` (15 m/s). It resumes after `resume_healthy_s` (1.0 s) of
 healthy airborne samples and bumps `reset_counter`. While landed it re-aligns
