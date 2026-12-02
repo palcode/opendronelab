@@ -2,6 +2,6 @@
 # Direct dependencies only. Hashes omitted: the matplotlib wheel tree
 # is large and platform-specific.
 pytest==9.2.0
-PyYAML==6.0.3
+PyYAML==6.0.4
 numpy==1.26.4
 matplotlib==3.11.2

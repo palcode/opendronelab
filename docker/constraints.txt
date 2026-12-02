@@ -17,7 +17,7 @@ evo==1.38.1
 # Common deps that drift across apt+pip and have conflicted with ROS / OpenCV / evo.
 matplotlib==3.11.2
 pillow==13.0.0
-PyYAML==6.0.3
+PyYAML==6.0.4
 packaging==26.3
 protobuf==7.36.2
 flatbuffers==25.12.19

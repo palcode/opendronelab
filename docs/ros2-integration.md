@@ -84,7 +84,7 @@ Example: To command 3m altitude, set `trajectory_setpoint.position[2] = -3.0`.
    ```
 
 This script:
-- Clones `px4_msgs` (release/1.17, pinned to commit `PX4_MSGS_COMMIT` in the script) to `/data/ros2_build/deps/src/px4_msgs`, and on every run checks that the source is at the pin and that the install was built from it (`PX4_MSGS_VERIFY_ONLY=1` checks only, without building)
+- Clones `px4_msgs` (release/1.17, pinned to commit `PX4_MSGS_COMMIT` in the script) to `/data/ros2_build/deps/src/px4_msgs`, and on every run checks that the source is at the pin and that the install was built from it (`PX4_MSGS_VERIFY_ONLY=1` checks only, without building). If this run just moved, linked, or checked the source out to the pin and the existing install has no commit stamp, it stops with a rebuild message instead of writing the stamp (the install may have been built from another commit). In the linked case, that checkout also changes the shared `/data/ros2_deps/px4_msgs`.
 - Builds px4_msgs to `/data/ros2_build/deps/{build,install}`
 - Builds the ros2_ws packages to `/data/ros2_build/ws/{build,install,log}`
 
