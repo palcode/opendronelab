@@ -334,8 +334,12 @@ def judge(summary: dict, thresholds: dict, scenario: str) -> dict:
 def overall_verdicts(pytest_pass: bool, judges: list, n_flights: int) -> dict:
     """Overall verdicts for a regression report.
 
-    overall / overall_pass_at_1 use only gating scenarios (non_gating ignored).
-    overall_all_scenarios includes every flown scenario, including non_gating.
+    overall / overall_pass_at_1 use only gating scenarios when at least
+    one gating flight was judged (non_gating known-limitation fails are
+    ignored then). If n_flights > 0 but every judged flight is
+    non_gating, overall and overall_pass_at_1 follow those flown results
+    instead of the vacuous all([]) PASS (ODL-127). overall_all_scenarios
+    always includes every flown scenario, including non_gating.
     When n_flights == 0, all three follow pytest_pass.
     """
     pytest_ok = bool(pytest_pass)
@@ -347,9 +351,10 @@ def overall_verdicts(pytest_pass: bool, judges: list, n_flights: int) -> dict:
         }
     complete = len(judges) == n_flights
     gating = [j for j in judges if not j.get('non_gating')]
-    overall = pytest_ok and complete and all(j.get('pass') for j in gating)
+    scored = gating if gating else judges
+    overall = pytest_ok and complete and all(j.get('pass') for j in scored)
     overall_pass_at_1 = (
-        pytest_ok and complete and all(j.get('pass_at_1') for j in gating)
+        pytest_ok and complete and all(j.get('pass_at_1') for j in scored)
     )
     overall_all_scenarios = (
         pytest_ok and complete and all(j.get('pass') for j in judges)

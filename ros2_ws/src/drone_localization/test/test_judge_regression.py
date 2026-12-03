@@ -444,6 +444,28 @@ def test_overall_verdicts_ignores_nongating_for_overall_only(judge_mod):
     assert v['overall_pass_at_1'] is False
     assert v['overall_all_scenarios'] is True
 
+    # ODL-127: only non-gating flights — do not treat all([]) as a vacuous PASS.
+    v = judge_mod.overall_verdicts(True, [nongate_fail], 1)
+    assert v['overall'] is False
+    assert v['overall_pass_at_1'] is False
+    assert v['overall_all_scenarios'] is False
+
+    v = judge_mod.overall_verdicts(True, [nongate_pass], 1)
+    assert v['overall'] is True
+    assert v['overall_pass_at_1'] is True
+    assert v['overall_all_scenarios'] is True
+
+    nongate_retry = {'pass': True, 'pass_at_1': False, 'non_gating': True}
+    v = judge_mod.overall_verdicts(True, [nongate_retry], 1)
+    assert v['overall'] is True
+    assert v['overall_pass_at_1'] is False
+    assert v['overall_all_scenarios'] is True
+
+    v = judge_mod.overall_verdicts(True, [nongate_pass, nongate_fail], 2)
+    assert v['overall'] is False
+    assert v['overall_pass_at_1'] is False
+    assert v['overall_all_scenarios'] is False
+
 
 def test_fingerprint_includes_model_deterministically(fingerprint_mod, tmp_path):
     """ODL-92: MODEL is hashed; same inputs give the same hash, a new MODEL a new one."""

@@ -297,6 +297,48 @@ def test_node_holds_yaw_alignment_when_yawing():
             rclpy.shutdown()
 
 
+def test_node_drops_sample_when_local_position_is_stale_even_if_gate_off():
+    """ODL-130: a stale vehicle_local_position must not freeze EV timestamps."""
+    q = _q_yaw(0.0)
+    rclpy = pytest.importorskip('rclpy')
+    from nav_msgs.msg import Odometry
+    from drone_localization.vision_px4_bridge import VisionPx4Bridge
+
+    ctx_owner = not rclpy.ok()
+    if ctx_owner:
+        rclpy.init()
+    node = VisionPx4Bridge()
+    try:
+        sent = []
+        node._pub = type('P', (), {'publish': lambda self, m: sent.append(m)})()
+        node._gate_on = False
+        node._px4_ts_us = 1_000_000
+        node._px4_pos = (0.0, 0.0, 0.0)
+        node._px4_xy_valid = node._px4_z_valid = True
+        node._px4_heading = 0.0
+        node._px4_yaw_rate = 0.0
+        node._yaw_still_s = 10.0
+        now_ns = node.get_clock().now().nanoseconds
+        # Older than the default 0.5 s timeout.
+        node._lp_rx_ns = now_ns - 1_000_000_000
+        msg = Odometry()
+        o = msg.pose.pose.orientation
+        o.x, o.y, o.z, o.w = q
+        msg.header.stamp.sec, msg.header.stamp.nanosec = 1, 0
+        node._on_odom(msg)
+        assert sent == []
+        # Fresh local_position: the next (newer-stamp) sample is published.
+        node._lp_rx_ns = node.get_clock().now().nanoseconds
+        msg.header.stamp.nanosec = 1_000_000
+        node._on_odom(msg)
+        assert len(sent) == 1
+        assert sent[0].timestamp == 1_000_000
+    finally:
+        node.destroy_node()
+        if ctx_owner:
+            rclpy.shutdown()
+
+
 def test_node_first_alignment_waits_for_hover_above_align_max_abs_z():
     """Takeoff yaw outlasts the first 1.5 m; the first take happens at hover (ODL-146)."""
     q = _q_yaw(0.0)

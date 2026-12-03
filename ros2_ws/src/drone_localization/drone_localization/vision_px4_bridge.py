@@ -50,7 +50,12 @@ Input hygiene (ODL-130): an OpenVINS sample with a non-finite position is
 dropped (never forwarded to PX4) and does not replace the last pose used for
 reset/jump detection, so a jump right after a NaN sample is still caught.
 A sample whose header stamp is not newer than the last forwarded one is
-dropped. Alignment needs a finite OV yaw.
+dropped. Alignment needs a finite OV yaw. Output timestamps come from
+vehicle_local_position.timestamp (PX4 clock). If that message is older
+than max_local_position_age_s (default 0.5 s, the ODL-130 design choice;
+the same limit the publish gate uses) the sample is dropped so EV
+timestamps cannot freeze. The check applies even when ev_gate_enable is
+false. A value <= 0 disables it.
 
 In-air reset: after an OV jump (> align_reset_jump_m) the alignment is
 cleared and is only re-estimated near the ground (|z| <= align_max_abs_z),
@@ -702,6 +707,24 @@ class VisionPx4Bridge(Node):
                 self._reset_counter = (self._reset_counter + 1) % 256
                 self.get_logger().info(
                     f'EV publish resumed (reset_counter={self._reset_counter})')
+
+        # ODL-130: never stamp VehicleOdometry with a frozen PX4 clock.
+        # local_position.timestamp is "now" in PX4 µs; a stale last sample
+        # would hold out.timestamp still while OV keeps arriving. The
+        # publish gate already stops on this when it is on; apply the
+        # same timeout when ev_gate_enable is false. max_* <= 0 disables
+        # the check. Tests that inject _px4_ts_us without
+        # _on_local_position leave _lp_rx_ns unset and are unchanged.
+        if self._lp_rx_ns is not None and self._gate.max_local_position_age_s > 0:
+            now_ns = self.get_clock().now().nanoseconds
+            lp_age_s = (now_ns - self._lp_rx_ns) / 1e9
+            if lp_age_s > self._gate.max_local_position_age_s:
+                self.get_logger().warn(
+                    'Dropping OV sample: vehicle_local_position age '
+                    f'{lp_age_s:.2f} s > {self._gate.max_local_position_age_s:g} s',
+                    throttle_duration_sec=5.0,
+                )
+                return
 
         x_a, y_a, z_a = apply_ned_alignment(ov_ned, self._yaw_off, self._translation)
         vel_ned = None

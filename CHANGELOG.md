@@ -12,6 +12,10 @@ flight-certified**.
 
 ### Fixed
 
+- **Vacuous overall PASS when only non-gating flights ran (ODL-127).** `overall_verdicts` used `all([])` for `overall` / `overall_pass_at_1` when every judged flight was `non_gating`, so a run of only failing `fw_mission` or `low_texture` still reported overall PASS. If `n_flights > 0` and no gating judges are present, those two verdicts now follow the flown results (same as `overall_all_scenarios`). Default mixed regression is unchanged: a known-limitation fail is still ignored when a gating flight was also judged. `n_flights == 0` still follows pytest.
+
+- **Stale `vehicle_local_position` no longer freezes EV timestamps when the publish gate is off (ODL-130).** The default 0.5 s `max_local_position_age_s` timeout (the ODL-130 design choice, same limit the ODL-147 publish gate already used) now also drops the sample when `ev_gate_enable` is false, so `VehicleOdometry.timestamp` cannot stick on the last PX4 clock sample. A value `<= 0` still disables the check. GPS-only default and `ev_origin_bootstrap` are unchanged.
+
 - **EV-only first alignment (`ev_origin_bootstrap`, default off).** With GPS off, `_try_align` requires `xy_valid`/`z_valid`, which stay false until EKF2 has a horizontal reference, so the first alignment never happens (circular). A unit test with `xy_valid=False` and `publish_on_ground=True` records that default behaviour. A session-only GPS-off SITL flight (`EKF2_EV_CTRL=7`, `EKF2_GPS_CTRL=0`, `EKF2_HGT_REF=0`) confirmed it: `xy_valid` stayed false, 0 EV published, never armed. The new opt-in `ev_origin_bootstrap` takes the first align from the current OpenVINS pose as the local origin; re-align after an OV jump still needs a valid PX4 position. GPS-only default and regression gates are unchanged. In this SITL stack OpenVINS typically starts during the climb, so a GPS-off OFFBOARD square may still fail to arm unless `odomimu` is already publishing. `launch-sitl.sh` can forward session-only `PX4_PARAM_EKF2_GPS_CTRL` (unset keeps GPS on).
 
 
