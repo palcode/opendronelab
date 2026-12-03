@@ -297,6 +297,26 @@ def test_fw_mission_thresholds_non_gating_ekf2_only(thresholds):
     assert sc['non_gating'] is True
     assert sc['score_vio'] is False
     assert sc['ov_published'] is False
+    # Official keys stay unset so the inherited defaults still judge
+    # the scenario (MAS-11 proposed numbers are report-only).
+    for key in (
+        'ekf2_umeyama_xy_rmse_max', 'ekf2_umeyama_3d_rmse_max',
+        'ekf2_origin_h_rmse_max', 'ekf2_origin_v_rmse_max',
+        'ekf2_origin_samples_min',
+    ):
+        assert key not in sc
+    proposed = sc['proposed']
+    assert proposed['ekf2_umeyama_xy_rmse_max'] == 2.27
+    assert proposed['ekf2_umeyama_3d_rmse_max'] == 2.29
+    assert proposed['ekf2_origin_h_rmse_max'] == 2.54
+    assert proposed['ekf2_origin_v_rmse_max'] == 0.45
+    assert proposed['ekf2_origin_samples_min'] == 6000
+    # Proposed is looser than the inherited defaults, never the other way.
+    defaults = thresholds['defaults']
+    assert proposed['ekf2_umeyama_xy_rmse_max'] > defaults['ekf2_umeyama_xy_rmse_max']
+    assert proposed['ekf2_umeyama_3d_rmse_max'] > defaults['ekf2_umeyama_3d_rmse_max']
+    assert proposed['ekf2_origin_h_rmse_max'] > defaults['ekf2_origin_h_rmse_max']
+    assert proposed['ekf2_origin_v_rmse_max'] > defaults['ekf2_origin_v_rmse_max']
 
 
 def test_fw_mission_not_in_default_list():

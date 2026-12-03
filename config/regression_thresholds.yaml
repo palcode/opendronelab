@@ -120,8 +120,31 @@ scenarios:
     # Multi-airframe Phase B (ODL-93): stock gz_rc_cessna, GPS only
     # (EKF2_EV_CTRL=0), PX4 Auto Mission (scripts/fw_mission.py) on the
     # vendored stock worlds/default.sdf. EKF2 vs GT only, airborne band
-    # 3-200 m AGL. non_gating; opt-in. Until N>=5 calibration the EKF2
-    # limits are the inherited defaults (report-only).
+    # 3-200 m AGL. non_gating; opt-in. Official EKF2 limits stay the
+    # inherited defaults (every healthy v2 run FAILs 0.60 / 0.62 / 0.60
+    # / 0.13 m); overall regression is unchanged because non_gating.
+    # PROPOSED (MAS-11, Pallab to approve): FW-specific numbers below
+    # are report-only. judge() records proposed_pass / proposed_checks
+    # and does not use them for pass / pass_at_1 / overall*. Copying
+    # them onto the official keys would change this scenario's verdict
+    # from FAIL to PASS on the v2 calibration flights. Do not loosen
+    # any existing official or default gate.
     non_gating: true
     score_vio: false
     ov_published: false
+    proposed:
+      # Calibration set: fw_mission v2 N=5 (2026-11-13 Asia/Calcutta,
+      # commit b0f0e7a, bags 20261113_{213305,213812,214319,214820,215321}).
+      # Re-scored under scoring_version 2 (current main): Umeyama and
+      # origin RMSE match the original summaries (no new flights).
+      # Rule: gate = round_up(max(mean + 3σ, 1.5 × worst), 2 dp).
+      # 1.5 × worst dominates (tight run-to-run σ). v1 (superseded
+      # 180 deg / 200 m final geometry, 2/5 GNSS dropouts) and the
+      # v1 warmup are excluded. No later fw_mission flights through
+      # 2026-12-02. samples_min = floor(0.8 × min samples, to 100).
+      # See docs/simulation-guide.md "fw_mission v2".
+      ekf2_umeyama_xy_rmse_max: 2.27
+      ekf2_umeyama_3d_rmse_max: 2.29
+      ekf2_origin_h_rmse_max: 2.54
+      ekf2_origin_v_rmse_max: 0.45
+      ekf2_origin_samples_min: 6000
