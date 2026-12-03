@@ -419,8 +419,10 @@ if flight_order:
 else:
     judges = list(judges_by.values())
 n_flights = int(os.environ["N_FLIGHTS"])
-# overall / overall_pass_at_1 ignore non_gating scenarios (known limitations
-# such as low_texture and faster_motion_aggressive). overall_all_scenarios
+# overall / overall_pass_at_1 ignore non_gating scenarios when at least
+# one gating flight was judged (known limitations such as low_texture
+# and faster_motion_aggressive). If the only flights were non_gating,
+# overall follows those results (ODL-127). overall_all_scenarios
 # includes those non_gating flights so a fail there is still visible.
 _judge_path = (
     Path(os.environ["THRESHOLDS"]).resolve().parent.parent
@@ -617,7 +619,7 @@ def _failed_section(title, items):
         return
     lines.append(title)
     for j in items:
-        suffix = " (non-gating; ignored for overall pass/fail)" if j.get("non_gating") else ""
+        suffix = " (non-gating; ignored for overall when gating flights also ran)" if j.get("non_gating") else ""
         lines.append(f"### {run_label(j)}{suffix}")
         for c in j.get("checks") or []:
             if not c.get("pass"):
@@ -639,7 +641,7 @@ def _failed_section(title, items):
 failed_gating = [j for j in judges if not j.get("pass") and not j.get("non_gating")]
 failed_nongate = [j for j in judges if not j.get("pass") and j.get("non_gating")]
 _failed_section("## Failed checks", failed_gating)
-_failed_section("## Non-gating failures (ignored for overall pass/fail)", failed_nongate)
+_failed_section("## Non-gating failures (ignored for overall when gating flights also ran)", failed_nongate)
 
 diag_lines = []
 for j in judges:
