@@ -172,25 +172,29 @@ if [ -n "${HEADLESS}" ]; then
     EXTRA_ARGS+=(-e HEADLESS=1)
     WORLD_MSG="${WORLD_MSG} (headless)"
 fi
-# Optional EV-fusion param overlays. Unset keeps SITL defaults (EKF2_EV_CTRL=0).
-# Example: PX4_PARAM_EKF2_EV_CTRL=3 ./scripts/launch-sitl.sh
-if [ -n "${PX4_PARAM_EKF2_EV_CTRL:-}" ]; then
-    EXTRA_ARGS+=(-e "PX4_PARAM_EKF2_EV_CTRL=${PX4_PARAM_EKF2_EV_CTRL}")
-    echo "[INFO] PX4_PARAM_EKF2_EV_CTRL=${PX4_PARAM_EKF2_EV_CTRL}"
-    WORLD_MSG="${WORLD_MSG} (EV_CTRL=${PX4_PARAM_EKF2_EV_CTRL})"
-fi
+# Always apply EKF2_EV_CTRL and EKF2_GPS_CTRL after parameters.bson
+# import (rcS PX4_PARAM_* overlay), same idea as CAL_MAG0_*OFF below.
+# A leftover EV-only session can persist EKF2_EV_CTRL=7 / EKF2_GPS_CTRL=0
+# in the param store, which would otherwise start the next GPS-default
+# SITL in EV-only mode. Default them to the documented GPS defaults
+# (EV_CTRL=0, GPS_CTRL=7). Override with PX4_PARAM_EKF2_EV_CTRL /
+# PX4_PARAM_EKF2_GPS_CTRL for session-only EV tests. Applied every
+# launch so a later in-session change cannot stick.
+_odl_ev="${PX4_PARAM_EKF2_EV_CTRL:-0}"
+_odl_gps="${PX4_PARAM_EKF2_GPS_CTRL:-7}"
+EXTRA_ARGS+=(-e "PX4_PARAM_EKF2_EV_CTRL=${_odl_ev}")
+EXTRA_ARGS+=(-e "PX4_PARAM_EKF2_GPS_CTRL=${_odl_gps}")
+echo "[INFO] PX4_PARAM_EKF2_EV_CTRL=${_odl_ev}"
+echo "[INFO] PX4_PARAM_EKF2_GPS_CTRL=${_odl_gps}"
+WORLD_MSG="${WORLD_MSG} (EV_CTRL=${_odl_ev}, GPS_CTRL=${_odl_gps})"
+unset _odl_ev _odl_gps
+# Optional overlays; unset leaves the airframe / bson values alone.
 if [ -n "${PX4_PARAM_EKF2_HGT_REF:-}" ]; then
     EXTRA_ARGS+=(-e "PX4_PARAM_EKF2_HGT_REF=${PX4_PARAM_EKF2_HGT_REF}")
     echo "[INFO] PX4_PARAM_EKF2_HGT_REF=${PX4_PARAM_EKF2_HGT_REF}"
 fi
 if [ -n "${PX4_PARAM_EKF2_EV_DELAY:-}" ]; then
     EXTRA_ARGS+=(-e "PX4_PARAM_EKF2_EV_DELAY=${PX4_PARAM_EKF2_EV_DELAY}")
-fi
-# Optional, session-only; unset keeps the GPS-on default (EKF2_GPS_CTRL=7).
-if [ -n "${PX4_PARAM_EKF2_GPS_CTRL:-}" ]; then
-    EXTRA_ARGS+=(-e "PX4_PARAM_EKF2_GPS_CTRL=${PX4_PARAM_EKF2_GPS_CTRL}")
-    echo "[INFO] PX4_PARAM_EKF2_GPS_CTRL=${PX4_PARAM_EKF2_GPS_CTRL}"
-    WORLD_MSG="${WORLD_MSG} (GPS_CTRL=${PX4_PARAM_EKF2_GPS_CTRL})"
 fi
 # MAS-15: always apply CAL_MAG0_*OFF after parameters.bson import (rcS
 # PX4_PARAM_* overlay). posix rcS excludes CAL_* from SYS_AUTOCONFIG
