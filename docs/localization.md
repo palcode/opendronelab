@@ -645,26 +645,45 @@ with or without the element. The world files are unchanged from `main` and
 scenario fingerprints are unchanged. The ~14 deg on-ground EKF heading minus
 GT yaw therefore has another cause: see "Ground heading offset" below.
 
-**Ground heading offset (open, 2026-12-02).** On the ground EKF2 holds a
-heading 13.8-14.1 deg above GT yaw in every flight (GT yaw 90 deg, EKF
-103.9 deg from the first second). It adds up from the mag measurement: the
-Gazebo field as published through PX4's `gz_bridge` axis mapping reads as a
-heading of 92.6 deg at GT 90 deg (so an apparent declination of -2.6 deg
-versus `EKF2_MAG_DECL` +3.4 deg: about 6 deg), and the persisted
-`CAL_MAG0_XOFF/YOFF/ZOFF` (0.0296, -0.0013, 0.0227 gauss, saved in the SITL
-parameter store, identical in every log since 2026-11-24) tilt the
-horizontal vector by another 7.8 deg. 92.6 + 7.8 + 3.4 = 103.8 deg, matching
-the EKF. In the air the EKF heading is pulled to GPS velocity: median error
-0.6-1.2 deg after 5 s on GPS-only flights. The earlier ~10 deg in-air error
-of the EV flights came from the rotated EV frame pulling yaw (EV_CTRL 7/3),
-not from the magnetometer. The bridge therefore must not take its first
-alignment on the ground or in the first seconds after takeoff: it waits until
-the EKF heading has settled (see `align_min_still_s` below). Measured in
-SITL (2026-12-02): EKF heading minus GT is 14 deg on the ground, 56 deg right
-after liftoff (EKF yaw reset), 35 deg at 3.5 s, 5 deg at 8 s and 0 deg
-after about 15 s, with a low yaw rate from 3 s on, so a rate threshold alone
-is not enough. The cause of the 14 deg itself is still open as a model/config
-issue (see above); the in-air GPS correction hides it.
+**Ground heading offset (MAS-15, 2026-12-03 Asia/Calcutta).** On the ground
+EKF2 had been holding a heading 13.8-14.1 deg above GT yaw (GT yaw 90 deg
+east, EKF ~103.9 deg from the first second). It added up from the mag
+measurement: the Gazebo field as published through PX4's `gz_bridge` axis
+mapping reads as a heading of 92.6 deg at GT 90 deg (apparent declination
+of -2.6 deg versus `EKF2_MAG_DECL` +3.4 deg: about 6 deg), and persisted
+`CAL_MAG0_XOFF/YOFF/ZOFF` (0.0296, -0.0013, 0.0227 gauss, saved in
+`parameters.bson`, identical in every log since 2026-11-24) tilted the
+horizontal vector by another 7.8 deg. 92.6 + 7.8 + 3.4 = 103.8 deg,
+matching the EKF. A GPS-default ground check on 2026-12-03 (disarmed,
+`EKF2_EV_CTRL=0`, `EKF2_GPS_CTRL=7`, same spawn) reproduced **13.68 deg**
+with those offsets still loaded, then **6.10 deg** after setting the three
+offsets to 0 (contribution 7.58 deg).
+
+`scripts/launch-sitl.sh` now always forwards
+`PX4_PARAM_CAL_MAG0_{X,Y,Z}OFF=0` (overridable) into the container. posix
+`rcS` applies `PX4_PARAM_*` after `parameters.bson` import, and it
+excludes `CAL_*` from the `SYS_AUTOCONFIG` reset, so a stale hard-iron
+offset would otherwise survive every session. SITL does not need those
+offsets. The world `<magnetic_field>` element is still inert and is not
+used.
+
+The remaining ~6 deg on the ground is the Gazebo Harmonic magnetometer
+frame plus PX4 v1.17 `GZBridge::magnetometerCallback` (`report.x =
+-field.y; report.y = -field.x; report.z = field.z`, commented as a
+"weird left handed coordinate system", to be revisited on Jetty;
+https://github.com/gazebosim/gz-sim/pull/2460). That mapping lives in
+PX4, not in this repo's config, and is not changed here (no PX4 source
+edit, no image or SITL rebuild). In the air the EKF heading is still
+pulled to GPS velocity: median error 0.6-1.2 deg after 5 s on GPS-only
+flights. The earlier ~10 deg in-air error of the EV flights came from
+the rotated EV frame pulling yaw (EV_CTRL 7/3), not from the
+magnetometer. The bridge therefore must not take its first alignment on
+the ground or in the first seconds after takeoff: it waits until the
+EKF heading has settled (see `align_min_still_s` below). Measured in
+SITL (2026-12-02, before the offset reset): EKF heading minus GT is 14
+deg on the ground, 56 deg right after liftoff (EKF yaw reset), 35 deg
+at 3.5 s, 5 deg at 8 s and 0 deg after about 15 s, with a low yaw rate
+from 3 s on, so a rate threshold alone is not enough.
 
 ### Bring-up
 
