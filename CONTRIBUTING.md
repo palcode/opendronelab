@@ -34,12 +34,13 @@ International (CC BY 4.0).
 
 ## How to contribute
 
-The repository is private today and is not accepting external
-contributions until the open-source launch checklist is finished and
-the copyright holder publishes the project. When that happens:
+The repository is public and welcomes contributions via issues and pull
+requests.
 
 1. Open an issue or start from an existing one, unless you are sending
-   a small typo or docs fix.
+   a small typo or docs fix. See
+   [good first issues](https://github.com/palcode/opendronelab/labels/good%20first%20issue)
+   for tasks that are ready to be picked up.
 2. Fork the repository (or push a branch, if you have been given
    access) and open a pull request against `main`.
 3. Sign the approved CLA when the assistant asks.
