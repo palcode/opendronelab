@@ -500,7 +500,11 @@ def test_node_ev_origin_bootstrap_first_align_when_xy_invalid():
     q = _q_yaw(0.0)
     rclpy = pytest.importorskip('rclpy')
     from nav_msgs.msg import Odometry
-    from drone_localization.vision_px4_bridge import VisionPx4Bridge
+    from drone_localization.vision_px4_bridge import (
+        VisionPx4Bridge,
+        enu_yaw_to_ned_yaw,
+        wrap_pi,
+    )
 
     ctx_owner = not rclpy.ok()
     if ctx_owner:
@@ -516,19 +520,24 @@ def test_node_ev_origin_bootstrap_first_align_when_xy_invalid():
         node._px4_ts_us = 1_000_000
         node._px4_pos = (0.0, 0.0, 0.0)
         node._px4_heading = 0.0
+        node._px4_yaw_rate = 0.0
+        node._yaw_still_s = 10.0
         node._px4_xy_valid = False
         node._px4_z_valid = True
         msg = Odometry()
         o = msg.pose.pose.orientation
         o.x, o.y, o.z, o.w = q
-        # ENU (1, 0, 0) -> NED (0, 1, 0); bootstrap translation = -ov_ned.
+        # ENU (1, 0, 0) -> NED (0, 1, 0). ENU yaw 0 is NED yaw +90 deg,
+        # PX4 heading is 0, so yaw_off is -90 deg (no longer forced to 0)
+        # and translation puts the yaw-rotated sample at the origin.
         msg.pose.pose.position.x = 1.0
         msg.header.stamp.sec, msg.header.stamp.nanosec = 1, 0
         node._on_odom(msg)
         assert node._ever_aligned is True
-        assert node._yaw_off == 0.0
-        assert node._translation[0] == pytest.approx(0.0)
-        assert node._translation[1] == pytest.approx(-1.0)
+        expected_yaw_off = wrap_pi(0.0 - enu_yaw_to_ned_yaw(0.0))
+        assert node._yaw_off == pytest.approx(expected_yaw_off)
+        assert node._translation[0] == pytest.approx(-1.0)
+        assert node._translation[1] == pytest.approx(0.0)
         assert node._translation[2] == pytest.approx(0.0)
         assert len(sent) == 1
         assert abs(float(sent[0].position[0])) < 1e-6
@@ -544,6 +553,118 @@ def test_node_ev_origin_bootstrap_first_align_when_xy_invalid():
         node._on_odom(msg)
         assert node._yaw_off is None
         assert len(sent) == 1
+    finally:
+        node.destroy_node()
+        if ctx_owner:
+            rclpy.shutdown()
+
+
+def test_node_ev_origin_bootstrap_yaw_from_settled_px4_heading():
+    """Bootstrap yaw_off comes from a settled PX4 heading even if xy is invalid."""
+    ov_enu_yaw = math.radians(37.0)
+    px4_heading = math.radians(10.0)
+    q = _q_yaw(ov_enu_yaw)
+    rclpy = pytest.importorskip('rclpy')
+    from nav_msgs.msg import Odometry
+    from drone_localization.vision_px4_bridge import (
+        VisionPx4Bridge,
+        apply_ned_alignment,
+        enu_yaw_to_ned_yaw,
+        wrap_pi,
+    )
+
+    ctx_owner = not rclpy.ok()
+    if ctx_owner:
+        rclpy.init()
+    node = VisionPx4Bridge()
+    try:
+        assert node.get_parameter('ev_origin_bootstrap').value is False
+        node._ev_origin_bootstrap = True
+        node._gate.publish_on_ground = True
+        sent = []
+        node._pub = type('P', (), {'publish': lambda self, m: sent.append(m)})()
+        node._gate_on = False
+        node._px4_ts_us = 1_000_000
+        node._px4_pos = (0.0, 0.0, 0.0)
+        node._px4_heading = px4_heading
+        node._px4_yaw_rate = 0.0
+        node._yaw_still_s = 10.0
+        node._px4_xy_valid = False
+        node._px4_z_valid = True
+        msg = Odometry()
+        o = msg.pose.pose.orientation
+        o.x, o.y, o.z, o.w = q
+        msg.pose.pose.position.x = 1.0
+        msg.header.stamp.sec, msg.header.stamp.nanosec = 1, 0
+        node._on_odom(msg)
+        ov_ned_yaw = enu_yaw_to_ned_yaw(ov_enu_yaw)
+        expected_yaw_off = wrap_pi(px4_heading - ov_ned_yaw)
+        assert node._ever_aligned is True
+        assert node._yaw_off == pytest.approx(expected_yaw_off)
+        assert wrap_pi(ov_ned_yaw + node._yaw_off) == pytest.approx(px4_heading)
+        x_a, y_a, z_a = apply_ned_alignment(
+            (0.0, 1.0, 0.0), node._yaw_off, node._translation
+        )
+        assert x_a == pytest.approx(0.0)
+        assert y_a == pytest.approx(0.0)
+        assert z_a == pytest.approx(0.0)
+        assert len(sent) == 1
+        assert abs(float(sent[0].position[0])) < 1e-6
+        assert abs(float(sent[0].position[1])) < 1e-6
+        assert abs(float(sent[0].position[2])) < 1e-6
+    finally:
+        node.destroy_node()
+        if ctx_owner:
+            rclpy.shutdown()
+
+
+def test_node_ev_origin_bootstrap_waits_until_heading_settled():
+    """Bootstrap does not take a first align while PX4 heading is yawing or non-finite."""
+    q = _q_yaw(math.radians(37.0))
+    rclpy = pytest.importorskip('rclpy')
+    from nav_msgs.msg import Odometry
+    from drone_localization.vision_px4_bridge import VisionPx4Bridge
+
+    ctx_owner = not rclpy.ok()
+    if ctx_owner:
+        rclpy.init()
+    node = VisionPx4Bridge()
+    try:
+        node._ev_origin_bootstrap = True
+        node._gate.publish_on_ground = True
+        sent = []
+        node._pub = type('P', (), {'publish': lambda self, m: sent.append(m)})()
+        node._gate_on = False
+        node._px4_ts_us = 1_000_000
+        node._px4_pos = (0.0, 0.0, 0.0)
+        node._px4_heading = math.radians(10.0)
+        node._px4_yaw_rate = math.radians(20.0)
+        node._yaw_still_s = 0.0
+        node._px4_xy_valid = False
+        node._px4_z_valid = True
+        msg = Odometry()
+        o = msg.pose.pose.orientation
+        o.x, o.y, o.z, o.w = q
+        msg.header.stamp.sec, msg.header.stamp.nanosec = 1, 0
+        node._on_odom(msg)
+        assert sent == []
+        assert node._yaw_off is None
+        assert node._ever_aligned is False
+        # Finite heading, still too short.
+        node._px4_yaw_rate = 0.0
+        node._yaw_still_s = 1.0  # default align_min_still_s is 6 s
+        msg.header.stamp.nanosec = 1_000_000
+        node._on_odom(msg)
+        assert sent == []
+        assert node._yaw_off is None
+        # Non-finite heading, even after a long still window.
+        node._px4_heading = float('nan')
+        node._yaw_still_s = 10.0
+        msg.header.stamp.nanosec = 2_000_000
+        node._on_odom(msg)
+        assert sent == []
+        assert node._yaw_off is None
+        assert node._ever_aligned is False
     finally:
         node.destroy_node()
         if ctx_owner:

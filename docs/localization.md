@@ -667,6 +667,17 @@ offset would otherwise survive every session. SITL does not need those
 offsets. The world `<magnetic_field>` element is still inert and is not
 used.
 
+The same overlay is used for the documented GPS defaults:
+`PX4_PARAM_EKF2_EV_CTRL=0` and `PX4_PARAM_EKF2_GPS_CTRL=7` are forwarded
+on every launch (overridable). Unlike `CAL_*`, those EKF keys are included
+in the `SYS_AUTOCONFIG` reset, but that reset only runs when
+`SYS_AUTOCONFIG` is 1 (typically a new airframe). Relaunching the same
+SITL airframe imports `parameters.bson` and skips the reset, so leftover
+`EKF2_EV_CTRL=7` / `EKF2_GPS_CTRL=0` would otherwise start the next
+GPS-default session in EV-only mode. Forcing the defaults on every
+`launch-sitl.sh` boot makes that leftover moot. The bson file is not
+deleted.
+
 The remaining ~6 deg on the ground is the Gazebo Harmonic magnetometer
 frame plus PX4 v1.17 `GZBridge::magnetometerCallback` (`report.x =
 -field.y; report.y = -field.x; report.z = field.z`, commented as a
@@ -896,9 +907,15 @@ stay false until EKF2 has a horizontal reference, so the first alignment
 never happens and no EV is published (circular: no EV, no valid XY, no first
 EV). `ev_origin_bootstrap:=true` (default `false`) is the explicit opt-in
 first-align fallback: it uses the current OpenVINS pose as the local origin
-(`yaw_off = 0`, translation = `-ov_ned`) instead of the PX4 position. A
-re-align after an OV jump still needs a valid PX4 position. The GPS-only
-default (`EKF2_EV_CTRL=0`) is unchanged; no regression gate changed.
+(translation puts that sample at the origin) instead of the PX4 position.
+`yaw_off` is taken from the PX4 heading whenever it is finite and has
+settled under the same stillness/rate rules as a normal first take
+(ODL-146), even if `xy_valid` is false, so a non-zero OpenVINS start yaw
+is rotated into the PX4 heading rather than being locked in as yaw 0. If
+the heading is missing, non-finite, or not settled, the node does not
+align yet. A re-align after an OV jump still needs a valid PX4 position.
+The GPS-only default (`EKF2_EV_CTRL=0`) is unchanged; no regression gate
+changed.
 
 A GPS-off SITL check on 2026-12-02 (session-only `EKF2_EV_CTRL=7`,
 `EKF2_GPS_CTRL=0`, `EKF2_HGT_REF=0` baro, `publish_on_ground:=true`,
@@ -908,8 +925,11 @@ stayed false on every local-position sample, `z_valid` was true from baro,
 published 0 `odomimu` messages: in this stack it typically starts during the
 climb, not on the ground, so a GPS-off OFFBOARD square can still fail to
 arm even after the bootstrap unless `odomimu` is already publishing.
-`launch-sitl.sh` forwards optional session-only `PX4_PARAM_EKF2_GPS_CTRL`
-the same way as `EKF2_EV_CTRL`; unset keeps the GPS-on default.
+`launch-sitl.sh` always forwards `PX4_PARAM_EKF2_EV_CTRL=0` and
+`PX4_PARAM_EKF2_GPS_CTRL=7` (overridable for session-only EV tests), so a
+leftover EV-only value in `parameters.bson` cannot start the next
+GPS-default SITL in EV-only mode. `PX4_PARAM_EKF2_HGT_REF` and
+`PX4_PARAM_EKF2_EV_DELAY` stay optional overlays.
 
 **Verification (2026-11-06 Asia/Calcutta, one opt-in flight):** bag
 `20261106_155243`, results `vio_ev_align_20261106_155243`. Square completed.

@@ -96,8 +96,12 @@ stay false until EKF2 has a horizontal reference, so the first alignment
 never happens and no EV is published (circular). ev_origin_bootstrap
 (default false) is the explicit opt-in first-align fallback: if those
 flags are not yet valid, the first take uses the current OpenVINS pose
-as the local origin (yaw_off = 0, translation = -ov_ned) instead of PX4
-position. Re-align after an OV jump still needs a valid PX4 position.
+as the local origin (translation puts this sample at (0,0,0)) instead
+of PX4 position. yaw_off is taken from the PX4 heading whenever it is
+finite and has settled under the same stillness/rate rules as a normal
+first take (ODL-146), even if xy is not valid. If the heading is
+missing, non-finite, or not settled, the node does not align yet.
+Re-align after an OV jump still needs a valid PX4 position.
 GPS-only default (EKF2_EV_CTRL=0) is unchanged. In this SITL stack
 OpenVINS typically starts during the climb, not on the ground, so a
 GPS-off OFFBOARD square may still fail to arm unless odomimu is already
@@ -557,16 +561,48 @@ class VisionPx4Bridge(Node):
             if self._ever_aligned or not self._ev_origin_bootstrap:
                 return False
             # Opt-in first take: treat the current OV pose as the local
-            # origin (yaw_off = 0 so OV-NED is PX4-NED; translation puts
-            # this sample at (0,0,0)).
+            # origin (translation puts this sample at (0,0,0)). yaw_off
+            # comes from the PX4 heading whenever it is finite and has
+            # settled under the same stillness/rate rules as a normal
+            # first take (ODL-146), even if xy is not valid. If the
+            # heading is missing, non-finite, or not settled, wait.
             if self._px4_ts_us is None:
                 return False
-            yaw_off, translation = 0.0, (-ov_ned[0], -ov_ned[1], -ov_ned[2])
+            if (
+                self._px4_heading is None
+                or not math.isfinite(self._px4_heading)
+                or not yaw_rate_allows_align(
+                    self._px4_yaw_rate, self._align_max_yaw_rate
+                )
+                or (
+                    self._align_max_yaw_rate >= 0.0
+                    and self._yaw_still_s < self._align_min_still_s
+                )
+            ):
+                rate_deg = (
+                    math.nan if self._px4_yaw_rate is None
+                    else math.degrees(self._px4_yaw_rate)
+                )
+                self.get_logger().info(
+                    'Holding EV origin bootstrap until PX4 heading is '
+                    'finite and |yaw rate| '
+                    f'{rate_deg:.1f} deg/s is at or below '
+                    f'{math.degrees(self._align_max_yaw_rate):.1f} deg/s for '
+                    f'{self._align_min_still_s:.1f} s (still '
+                    f'{self._yaw_still_s:.1f} s)',
+                    throttle_duration_sec=2.0,
+                )
+                return False
+            yaw_off = wrap_pi(self._px4_heading - ov_ned_yaw)
+            xr, yr = rotate_yaw_xy(ov_ned[0], ov_ned[1], yaw_off)
+            translation = (-xr, -yr, -ov_ned[2])
             self._yaw_off, self._translation = yaw_off, translation
             self._ever_aligned = True
             if not quiet:
                 self.get_logger().info(
-                    'EV origin bootstrap (opt-in): yaw_off=0.0 deg, '
+                    'EV origin bootstrap (opt-in): '
+                    f'yaw_off={math.degrees(self._yaw_off):.1f} deg '
+                    '(from settled PX4 heading), '
                     f't=({translation[0]:.3f},{translation[1]:.3f},'
                     f'{translation[2]:.3f})'
                 )

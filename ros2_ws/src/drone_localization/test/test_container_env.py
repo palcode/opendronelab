@@ -197,3 +197,16 @@ def test_launch_sitl_resets_cal_mag0_offsets():
     assert 'EXTRA_ARGS+=(-e "${_odl_env}=${_odl_val}")' in text
     # Default is 0; a caller can still override.
     assert '${!_odl_env:-0}' in text
+
+
+def test_launch_sitl_resets_ekf2_gps_defaults():
+    """Stale EKF2_EV_CTRL / EKF2_GPS_CTRL in parameters.bson must be overlaid every boot."""
+    text = (REPO / 'scripts' / 'launch-sitl.sh').read_text()
+    # Overlay is applied via PX4_PARAM_* so it wins over bson import (rcS).
+    assert 'PX4_PARAM_EKF2_EV_CTRL=${_odl_ev}' in text
+    assert 'PX4_PARAM_EKF2_GPS_CTRL=${_odl_gps}' in text
+    assert 'EXTRA_ARGS+=(-e "PX4_PARAM_EKF2_EV_CTRL=${_odl_ev}")' in text
+    assert 'EXTRA_ARGS+=(-e "PX4_PARAM_EKF2_GPS_CTRL=${_odl_gps}")' in text
+    # GPS-default values; a caller can still override for EV tests.
+    assert 'PX4_PARAM_EKF2_EV_CTRL:-0' in text
+    assert 'PX4_PARAM_EKF2_GPS_CTRL:-7' in text
