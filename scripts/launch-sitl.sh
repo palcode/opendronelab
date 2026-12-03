@@ -192,6 +192,21 @@ if [ -n "${PX4_PARAM_EKF2_GPS_CTRL:-}" ]; then
     echo "[INFO] PX4_PARAM_EKF2_GPS_CTRL=${PX4_PARAM_EKF2_GPS_CTRL}"
     WORLD_MSG="${WORLD_MSG} (GPS_CTRL=${PX4_PARAM_EKF2_GPS_CTRL})"
 fi
+# MAS-15: always apply CAL_MAG0_*OFF after parameters.bson import (rcS
+# PX4_PARAM_* overlay). posix rcS excludes CAL_* from SYS_AUTOCONFIG
+# reset, so a stale hard-iron offset persists across SITL sessions and
+# tilts on-ground heading by ~8 deg. SITL does not need those offsets;
+# default them to 0. Override with PX4_PARAM_CAL_MAG0_{X,Y,Z}OFF if needed.
+# Applied every launch so a later in-session cal cannot stick.
+for _odl_mag_off in CAL_MAG0_XOFF CAL_MAG0_YOFF CAL_MAG0_ZOFF; do
+    _odl_env="PX4_PARAM_${_odl_mag_off}"
+    # ${!var} is the value of the env var named in _odl_env; default 0.
+    _odl_val="${!_odl_env:-0}"
+    EXTRA_ARGS+=(-e "${_odl_env}=${_odl_val}")
+    unset _odl_env _odl_val
+done
+unset _odl_mag_off
+echo "[INFO] PX4_PARAM_CAL_MAG0_{X,Y,Z}OFF=${PX4_PARAM_CAL_MAG0_XOFF:-0}/${PX4_PARAM_CAL_MAG0_YOFF:-0}/${PX4_PARAM_CAL_MAG0_ZOFF:-0}"
 if [ "${MEM_LIMIT}" != "0" ]; then
     EXTRA_ARGS+=(--memory "${MEM_LIMIT}" --memory-swap "${MEM_LIMIT}")
 fi

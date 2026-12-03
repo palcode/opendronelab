@@ -183,3 +183,17 @@ case "$st" in ""|Z|X|x) echo gone;; *) echo "still-$st";; esac
     assert m and m.group(1) == m.group(2), out
     assert 'alive' in out and 'gone' in out, out
     assert 'stopped QGC' in out, out
+
+
+
+def test_launch_sitl_resets_cal_mag0_offsets():
+    """Stale CAL_MAG0_*OFF in parameters.bson must be zeroed every SITL boot."""
+    text = (REPO / 'scripts' / 'launch-sitl.sh').read_text()
+    assert 'CAL_MAG0_XOFF' in text
+    assert 'CAL_MAG0_YOFF' in text
+    assert 'CAL_MAG0_ZOFF' in text
+    # Overlay is applied via PX4_PARAM_* so it wins over bson import (rcS).
+    assert 'PX4_PARAM_${_odl_mag_off}' in text or 'PX4_PARAM_CAL_MAG0_XOFF' in text
+    assert 'EXTRA_ARGS+=(-e "${_odl_env}=${_odl_val}")' in text
+    # Default is 0; a caller can still override.
+    assert '${!_odl_env:-0}' in text
