@@ -12,18 +12,18 @@ numpy==1.26.4
 onnxruntime-gpu==1.28.0
 #
 # Trajectory evaluation (GPL-3) — only installed into /opt/evo venv.
-evo==1.38.1
+evo==1.38.2
 #
 # Common deps that drift across apt+pip and have conflicted with ROS / OpenCV / evo.
 matplotlib==3.11.2
 pillow==13.0.0
 PyYAML==6.0.4
-packaging==26.3
+packaging==26.4
 protobuf==7.36.2
 flatbuffers==25.12.19
 sympy==1.14.0
 # System python (apt scipy may differ); pin when pip installs/upgrades SciPy.
-SciPy==1.11.4
+SciPy==1.18.1
 
 # NVIDIA CUDA/cuDNN pip wheels (onnxruntime-gpu CUDA 13 stack).
 # Frozen from `pip freeze` inside opendronelab-dev:phase5-clean (2026-11-09).
