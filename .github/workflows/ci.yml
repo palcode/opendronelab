@@ -98,6 +98,7 @@ jobs:
             ros2_ws/src/drone_localization/test/test_build_workspace_stamp.py \
             ros2_ws/src/drone_localization/test/test_airframe_registry.py \
             ros2_ws/src/drone_localization/test/test_ci_test_lists.py \
+            ros2_ws/src/drone_localization/test/test_docker_pins_parser.py \
             ros2_ws/src/drone_mission_manager/test/test_safety_limits.py \
             ros2_ws/src/drone_perception/test/test_params.py
         # Perception, vision_px4_bridge and mission_node (test_mission_node)
