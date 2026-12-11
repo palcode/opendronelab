@@ -31,6 +31,17 @@
 - **Current stack, in Docker.** PX4 v1.17 SITL, ROS 2 Jazzy, and Gazebo Harmonic in one development image, a C++ OFFBOARD node, optional OpenVINS VIO, and VIO stress worlds.
 - **Sim-first, not flight-certified.** The same launch files are meant to grow toward a real airframe, with a [readiness checklist](docs/real-drone-readiness.md). The verified path today is software-in-the-loop and must not be used to operate a real aircraft without separate safety, legal, and range review.
 
+## Learn with the video series / Follow & support
+
+[Robotics Tech Show](https://www.youtube.com/@RoboticsTechShow) is a free beginner series on how autonomous drones actually work: ROS 2, PX4, VIO, and SLAM, using this lab.
+
+- [Watch the series](https://www.youtube.com/playlist?list=PLF6dnh6qHfwI) — YouTube playlist
+- [YouTube channel](https://www.youtube.com/@RoboticsTechShow)
+- [Instagram](https://www.instagram.com/roboticstechshow/)
+- [Links page](https://palcode.github.io/opendronelab/links/) — the same list, for the Instagram bio
+
+If this lab is useful, please [star the repo](https://github.com/palcode/opendronelab).
+
 ## Quickstart
 
 ### Try it without SITL: view the v0.1.0 sample bag in Foxglove
