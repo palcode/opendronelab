@@ -352,6 +352,111 @@ def test_node_drops_sample_when_local_position_is_stale_even_if_gate_off():
             rclpy.shutdown()
 
 
+def test_node_fails_closed_with_no_local_position_received():
+    """No vehicle_local_position yet: no align and no publish (gate off)."""
+    q = _q_yaw(0.0)
+    rclpy = pytest.importorskip('rclpy')
+    from nav_msgs.msg import Odometry
+    from drone_localization.vision_px4_bridge import VisionPx4Bridge
+
+    ctx_owner = not rclpy.ok()
+    if ctx_owner:
+        rclpy.init()
+    node = VisionPx4Bridge()
+    try:
+        sent = []
+        node._pub = type('P', (), {'publish': lambda self, m: sent.append(m)})()
+        node._gate_on = False
+        assert node._lp_rx_ns is None
+        assert node._px4_ts_us is None
+        msg = Odometry()
+        o = msg.pose.pose.orientation
+        o.x, o.y, o.z, o.w = q
+        _stamp_odom(msg, node, seq_ns=0)
+        node._on_odom(msg)
+        assert sent == []
+        assert node._yaw_off is None
+        assert node._translation is None
+        assert node._ever_aligned is False
+    finally:
+        node.destroy_node()
+        if ctx_owner:
+            rclpy.shutdown()
+
+
+def test_node_fails_closed_with_no_lp_when_age_check_disabled():
+    """max_local_position_age_s <= 0 still refuses never-received LP."""
+    q = _q_yaw(0.0)
+    rclpy = pytest.importorskip('rclpy')
+    from nav_msgs.msg import Odometry
+    from drone_localization.vision_px4_bridge import VisionPx4Bridge
+
+    ctx_owner = not rclpy.ok()
+    if ctx_owner:
+        rclpy.init()
+    node = VisionPx4Bridge()
+    try:
+        sent = []
+        node._pub = type('P', (), {'publish': lambda self, m: sent.append(m)})()
+        node._gate_on = False
+        node._gate.max_local_position_age_s = 0.0
+        assert node._lp_rx_ns is None
+        msg = Odometry()
+        o = msg.pose.pose.orientation
+        o.x, o.y, o.z, o.w = q
+        _stamp_odom(msg, node, seq_ns=0)
+        node._on_odom(msg)
+        assert sent == []
+        assert node._yaw_off is None
+        assert node._translation is None
+        assert not node._local_position_is_fresh()
+    finally:
+        node.destroy_node()
+        if ctx_owner:
+            rclpy.shutdown()
+
+
+def test_node_fails_closed_when_px4_ts_set_without_lp_receive_time():
+    """Inconsistent inject (_px4_ts_us set, _lp_rx_ns None): drop, no publish."""
+    q = _q_yaw(0.0)
+    rclpy = pytest.importorskip('rclpy')
+    from nav_msgs.msg import Odometry
+    from drone_localization.vision_px4_bridge import VisionPx4Bridge
+
+    ctx_owner = not rclpy.ok()
+    if ctx_owner:
+        rclpy.init()
+    node = VisionPx4Bridge()
+    try:
+        sent = []
+        node._pub = type('P', (), {'publish': lambda self, m: sent.append(m)})()
+        node._gate_on = False
+        # Pre-aligned with a PX4 stamp but no receive time (cannot extrapolate).
+        node._px4_ts_us = 1_000_000
+        node._lp_rx_ns = None
+        node._px4_pos = (0.0, 0.0, 0.0)
+        node._px4_xy_valid = node._px4_z_valid = True
+        node._px4_heading = 0.0
+        node._px4_yaw_rate = 0.0
+        node._yaw_still_s = 10.0
+        node._yaw_off = 0.0
+        node._translation = (0.0, 0.0, 0.0)
+        node._ever_aligned = True
+        msg = Odometry()
+        o = msg.pose.pose.orientation
+        o.x, o.y, o.z, o.w = q
+        _stamp_odom(msg, node, seq_ns=0)
+        node._on_odom(msg)
+        assert sent == []
+        # Alignment left untouched; publish path refused the sample.
+        assert node._yaw_off == 0.0
+        assert node._translation == (0.0, 0.0, 0.0)
+    finally:
+        node.destroy_node()
+        if ctx_owner:
+            rclpy.shutdown()
+
+
 def test_node_first_alignment_waits_for_hover_above_align_max_abs_z():
     """Takeoff yaw outlasts the first 1.5 m; the first take happens at hover (ODL-146)."""
     q = _q_yaw(0.0)
