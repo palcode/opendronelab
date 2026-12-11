@@ -58,9 +58,14 @@ that value minus the OpenVINS message age. If local_position is older
 than max_local_position_age_s (default 0.5 s, the ODL-130 design choice;
 the same limit the publish gate uses) the sample is dropped so EV
 timestamps cannot freeze. The check applies even when ev_gate_enable is
-false. A value <= 0 disables it. The same age limit is also required
-before the first in-air alignment is stored, so a stalled local_position
-cannot become the locked yaw/translation for the flight.
+false. A value <= 0 disables the age check once an LP has been received.
+Never-received (no vehicle_local_position yet, _lp_rx_ns is None) fails
+closed for alignment and publish even when the age check is disabled:
+there is no PX4 receive time to extrapolate EV timestamps from, and an
+unextrapolated or absent PX4 stamp must not be published. The same
+freshness rule is required before the first in-air alignment is stored,
+so a missing or stalled local_position cannot become the locked
+yaw/translation for the flight.
 
 OpenVINS samples older than max_ov_age_s (default 0.5 s) are dropped
 (gate reason / log: OV latency) instead of being stamped as fresh. Only
@@ -593,11 +598,17 @@ class VisionPx4Bridge(Node):
         self._px4_z_valid = bool(msg.z_valid)
 
     def _local_position_is_fresh(self) -> bool:
-        """True when LP age is within max_local_position_age_s (or check off)."""
+        """True when LP has been received and age is within limit (or check off).
+
+        Never-received (_lp_rx_ns is None) fails closed even when
+        max_local_position_age_s <= 0: without a receive time there is no
+        PX4 clock to extrapolate EV timestamps from. A limit <= 0 only
+        disables the age check after an LP has been received.
+        """
+        if self._lp_rx_ns is None:
+            return False
         limit = self._gate.max_local_position_age_s
-        if limit <= 0.0 or self._lp_rx_ns is None:
-            # No receive time: tests that inject _px4_* without
-            # _on_local_position leave _lp_rx_ns unset; treat as fresh.
+        if limit <= 0.0:
             return True
         age_s = (self.get_clock().now().nanoseconds - self._lp_rx_ns) / 1e9
         return age_s <= limit
@@ -851,14 +862,22 @@ class VisionPx4Bridge(Node):
                 self.get_logger().info(
                     f'EV publish resumed (reset_counter={self._reset_counter})')
 
-        # ODL-130: never stamp VehicleOdometry with a frozen PX4 clock.
-        # local_position.timestamp is "now" in PX4 µs; a stale last sample
-        # would hold out.timestamp still while OV keeps arriving. The
-        # publish gate already stops on this when it is on; apply the
-        # same timeout when ev_gate_enable is false. max_* <= 0 disables
-        # the check. Tests that inject _px4_ts_us without
-        # _on_local_position leave _lp_rx_ns unset and are unchanged.
-        if self._lp_rx_ns is not None and self._gate.max_local_position_age_s > 0:
+        # ODL-130: never stamp VehicleOdometry with a frozen or absent PX4
+        # clock. local_position.timestamp is "now" in PX4 µs; a stale last
+        # sample would hold out.timestamp still while OV keeps arriving.
+        # The publish gate already stops on this when it is on; apply the
+        # same timeout when ev_gate_enable is false. Never-received LP
+        # (_lp_rx_ns is None) fails closed even when max_* <= 0: there is
+        # no receive time to extrapolate from (covers the inconsistent
+        # case where _px4_ts_us was set without a receive time). A
+        # max_* <= 0 only disables the age check after an LP was received.
+        if self._lp_rx_ns is None:
+            self.get_logger().warn(
+                'Dropping OV sample: no vehicle_local_position received yet',
+                throttle_duration_sec=5.0,
+            )
+            return
+        if self._gate.max_local_position_age_s > 0:
             now_ns = self.get_clock().now().nanoseconds
             lp_age_s = (now_ns - self._lp_rx_ns) / 1e9
             if lp_age_s > self._gate.max_local_position_age_s:
@@ -883,17 +902,17 @@ class VisionPx4Bridge(Node):
         # ROS/sim time since that LP was received so EV stamps stay
         # monotonic between 50 Hz LP samples (and during a short LP stall
         # under max_local_position_age_s). OpenVINS age is on sim/ROS clock.
+        # Fail closed without both a PX4 stamp and its receive time: do not
+        # publish an unextrapolated or absent PX4 timestamp.
         now_ns = self.get_clock().now().nanoseconds
         if now_ns == 0 or stamp_ns > now_ns:
             age_us = 0
         else:
             age_us = int((now_ns - stamp_ns) / 1000)
-        if self._lp_rx_ns is not None:
-            px4_now_us = self._px4_ts_us + max(
-                0, int((now_ns - self._lp_rx_ns) / 1000))
-        else:
-            # Tests that inject _px4_ts_us without _on_local_position.
-            px4_now_us = self._px4_ts_us
+        if self._lp_rx_ns is None or self._px4_ts_us is None:
+            return
+        px4_now_us = self._px4_ts_us + max(
+            0, int((now_ns - self._lp_rx_ns) / 1000))
 
         out = VehicleOdometry()
         out.timestamp = px4_now_us
