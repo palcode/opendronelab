@@ -386,7 +386,14 @@ def parse_repo(
             detail='requirements-docs',
         ))
 
-    # Combined resolution: requirements file + docker constraints.
+    # Combined resolution sets (requirements / constraints resolved together).
+    ps.pip_sets.append(Pin(
+        category='pip',
+        name='constraints-together',
+        value='constraints-together',
+        source=_rel(CONSTRAINTS) if constraints is None else 'constraints.txt',
+        detail='combined dry-run',
+    ))
     ps.pip_sets.append(Pin(
         category='pip',
         name='requirements-ci+constraints',
@@ -399,6 +406,13 @@ def parse_repo(
         name='requirements-docs+constraints',
         value='requirements-docs+constraints',
         source=_rel(REQ_DOCS) if requirements_docs is None else 'requirements-docs.txt',
+        detail='combined dry-run',
+    ))
+    ps.pip_sets.append(Pin(
+        category='pip',
+        name='px4-requirements+constraints',
+        value='px4-requirements+constraints',
+        source=_rel(DOCKERFILE) if dockerfile is None else 'Dockerfile',
         detail='combined dry-run',
     ))
 
@@ -624,6 +638,7 @@ def check_pip_pins(
     constraints_text: str,
     requirements_ci_text: str,
     requirements_docs_text: str,
+    px4_requirements_url: str | None = None,
 ) -> dict[str, Exception | None]:
     """Resolve pip pins inside a Python 3.12 container (no repo bind mounts)."""
     results: dict[str, Exception | None] = {}
@@ -638,14 +653,48 @@ def check_pip_pins(
         seen.add(p.value)
         specs.append(p.value)
 
+    set_pins_run = list(set_pins)
+    want_px4 = any(p.name == 'px4-requirements+constraints' for p in set_pins_run)
+    px4_text = ''
+    if want_px4:
+        if not px4_requirements_url:
+            results['px4-requirements+constraints'] = PinMissingError(
+                'no PX4 requirements URL parsed from Dockerfile',
+            )
+            set_pins_run = [
+                p for p in set_pins_run if p.name != 'px4-requirements+constraints'
+            ]
+        else:
+            try:
+                def _download_px4() -> None:
+                    nonlocal px4_text
+                    data = _http_get(px4_requirements_url)
+                    if not data.strip():
+                        raise PinMissingError('empty PX4 requirements.txt')
+                    px4_text = data.decode()
+
+                retry_call(_download_px4, label='px4-requirements download')
+            except (PinMissingError, TransientError) as exc:
+                results['px4-requirements+constraints'] = exc
+                set_pins_run = [
+                    p for p in set_pins_run if p.name != 'px4-requirements+constraints'
+                ]
+
     write_files = (
         'mkdir -p /tmp/pins /tmp/dl\n'
         + _b64_file('constraints.txt', constraints_text)
         + _b64_file('requirements-ci.txt', requirements_ci_text)
         + _b64_file('requirements-docs.txt', requirements_docs_text)
     )
+    if px4_text:
+        write_files += _b64_file('px4-requirements.txt', px4_text)
+
+    if not pins and not set_pins_run:
+        # Only the PX4 combined set was requested and its download failed.
+        return results
+
     spec_lines = '\n'.join(specs)
-    check_sets = ' '.join(shlex.quote(p.name) for p in set_pins)
+    check_sets = ' '.join(shlex.quote(p.name) for p in set_pins_run)
 
     script = write_files + """
 set -euo pipefail
@@ -670,11 +719,25 @@ SPECS
 for setname in """ + check_sets + """; do
   echo "PIP_TRY $setname" >&2
   case "$setname" in
+    constraints-together)
+      if python -m pip install --dry-run --ignore-installed \\
+            -c /tmp/pins/constraints.txt -r /tmp/pins/constraints.txt \\
+            >/tmp/pip.out 2>/tmp/pip.err; then
+        echo "PIP_OK $setname"
+      else
+        echo "PIP_FAIL $setname $(tr '\\n' ' ' < /tmp/pip.err | head -c 400)"
+        ec=1
+      fi
+      continue
+      ;;
     requirements-ci+constraints)
       req=/tmp/pins/requirements-ci.txt
       ;;
     requirements-docs+constraints)
       req=/tmp/pins/requirements-docs.txt
+      ;;
+    px4-requirements+constraints)
+      req=/tmp/pins/px4-requirements.txt
       ;;
     *)
       echo "PIP_FAIL $setname unknown set"
@@ -693,7 +756,7 @@ done
 exit "$ec"
 """
 
-    keys = list(specs) + [p.name for p in set_pins]
+    keys = list(specs) + [p.name for p in set_pins_run]
 
     def attempt() -> None:
         name = f'odl-pincheck-pip-{os.getpid()}-{int(time.time())}'
@@ -895,12 +958,29 @@ def run_checks(ps: PinSet, *, categories: Sequence[str]) -> list[CheckResult]:
 
     if 'pip' in categories:
         try:
+            px4_url = next(
+                (p.value for p in ps.sources if p.name == 'px4-requirements'),
+                None,
+            )
+            if px4_url is None and any(
+                p.name == 'px4-requirements+constraints' for p in ps.pip_sets
+            ):
+                # Sources may have been filtered out by --only pip; re-parse URL.
+                px4_url = next(
+                    (
+                        p.value
+                        for p in parse_repo(include_px4_msgs=False).sources
+                        if p.name == 'px4-requirements'
+                    ),
+                    None,
+                )
             pip_results = check_pip_pins(
                 ps.pip,
                 ps.pip_sets,
                 constraints_text=CONSTRAINTS.read_text(),
                 requirements_ci_text=REQ_CI.read_text(),
                 requirements_docs_text=REQ_DOCS.read_text(),
+                px4_requirements_url=px4_url,
             )
             for p in ps.pip:
                 err = pip_results.get(p.value)

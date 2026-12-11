@@ -38,7 +38,12 @@ def test_parse_repo_reads_live_pins_without_hardcoded_versions():
     assert any(p.name == 'micro-xrce-dds-agent' for p in ps.sources)
     assert any(p.name == 'px4-requirements' for p in ps.sources)
     assert any(p.name == 'px4_msgs' and len(p.value) == 40 for p in ps.sources)
-    assert any(p.name == 'requirements-ci+constraints' for p in ps.pip_sets)
+    assert [p.name for p in ps.pip_sets] == [
+        'constraints-together',
+        'requirements-ci+constraints',
+        'requirements-docs+constraints',
+        'px4-requirements+constraints',
+    ]
 
     # Versions must come from the files, not from literals in the checker.
     df = (REPO / 'docker' / 'Dockerfile.dev').read_text()
