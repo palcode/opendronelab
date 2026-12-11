@@ -75,15 +75,15 @@ so after an in-air OpenVINS reset nothing is published until the vehicle
 is back near the ground. This is deliberate: an in-air re-align against
 PX4's own estimate could lock in a divergent offset. The speed allowance
 uses gap_s = min(input_gap_s, max_input_gap_s) so a long OpenVINS outage
-cannot widen the jump limit without bound; a gap strictly greater than
-max_input_gap_s (same strict > as the publish gate) also clears the
-alignment and bumps reset_counter, even before the jump check — so a
-true OV teleport of tens of meters during an outage cannot keep the
-stale yaw/translation. A max_input_gap_s <= 0 disables both the long-gap
-reset and the cap (full input_gap_s is used for the allowance). A
-max_speed_mps <= 0 keeps the absolute jump threshold only. The publish
-gate still only stops publishing on a long gap and does not clear
-alignment; that remains this jump/gap path.
+cannot widen the jump limit without bound — a tens-of-metres teleport
+after an outage still clears the stale yaw/translation. A long gap alone
+does not clear the alignment; only a jump larger than that capped
+allowance does (via the same reset path: bump reset_counter, clear
+_yaw_off/_translation). A max_input_gap_s <= 0 disables the cap (full
+input_gap_s is used for the allowance). A max_speed_mps <= 0 keeps the
+absolute jump threshold only. The publish gate pauses publishing during
+a long gap and resumes afterwards with the kept alignment; it does not
+clear alignment.
 
 Publish gate (ODL-147): vehicle_visual_odometry is only published while the
 vehicle is armed and airborne and OpenVINS looks healthy. Publishing stops
@@ -782,13 +782,11 @@ class VisionPx4Bridge(Node):
             jump = float(np.linalg.norm(pos - self._last_ov_ned))
             # Allow align_reset_jump_m + max_speed*gap so a short transport
             # dropout while moving is not treated as a VIO reset. Cap the
-            # allowance gap at max_input_gap_s (same param / strict > as the
-            # publish gate) so a long outage cannot widen the limit without
-            # bound; a gap > max_input_gap_s clears alignment outright.
-            # max_input_gap_s <= 0 disables both the long-gap reset and the
-            # cap. Gap == max_input_gap_s is allowed (not a reset).
+            # allowance gap at max_input_gap_s so a long outage cannot widen
+            # the limit without bound; a jump larger than that allowance
+            # still clears. A long gap alone does not clear alignment.
+            # max_input_gap_s <= 0 disables the cap (full input_gap_s).
             gap_lim = self._gate.max_input_gap_s
-            long_gap = gap_lim > 0.0 and input_gap_s > gap_lim
             if gap_lim > 0.0:
                 allowance_gap = min(input_gap_s, gap_lim)
             else:
@@ -798,21 +796,14 @@ class VisionPx4Bridge(Node):
                 jump_limit = self._jump_m + speed_lim * allowance_gap
             else:
                 jump_limit = self._jump_m
-            if long_gap or jump > jump_limit:
+            if jump > jump_limit:
                 self._reset_counter = (self._reset_counter + 1) % 256
                 self._yaw_off = None
                 self._translation = None
-                if long_gap:
-                    self.get_logger().warn(
-                        f'OV input gap {input_gap_s:.2f} s > {gap_lim:g} s — '
-                        f'clearing NED alignment '
-                        f'(reset_counter={self._reset_counter})'
-                    )
-                else:
-                    self.get_logger().warn(
-                        f'OV jump {jump:.1f} m > {jump_limit:.1f} m — clearing '
-                        f'NED alignment (reset_counter={self._reset_counter})'
-                    )
+                self.get_logger().warn(
+                    f'OV jump {jump:.1f} m > {jump_limit:.1f} m — clearing '
+                    f'NED alignment (reset_counter={self._reset_counter})'
+                )
         self._last_ov_ned = pos
 
         if self._yaw_off is None or self._translation is None:
