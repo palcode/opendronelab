@@ -886,7 +886,15 @@ def test_node_ov_age_under_max_is_backdated():
 
 
 def test_node_transport_dropout_keeps_alignment():
-    """A multi-second OV gap while moving must not clear alignment as a reset."""
+    """Short OV gap within max_input_gap_s keeps alignment via the speed allowance.
+
+    Conflict note: this used to use a 3 s dropout (6 m step). Under the
+    jump-gap cap that exceeds default max_input_gap_s (0.5 s) and clears
+    alignment; the old multi-second case is covered by
+    test_node_long_gap_with_teleport_clears_alignment. Rescoped to a 0.4 s
+    gap at max_speed_mps so the step (6 m) is still > align_reset_jump_m
+    but within jump_m + max_speed * gap (5 + 15*0.4).
+    """
     q = _q_yaw(0.0)
     rclpy = pytest.importorskip('rclpy')
     from nav_msgs.msg import Odometry
@@ -915,10 +923,111 @@ def test_node_transport_dropout_keeps_alignment():
         node._on_odom(msg)
         assert node._yaw_off is not None
         aligned_yaw = node._yaw_off
-        # 3 s dropout at 2 m/s -> 6 m step (> align_reset_jump_m 5) but
-        # within jump_m + max_speed*dt (5 + 15*3).
+        # 0.4 s < max_input_gap_s (0.5); 6 m = max_speed*gap (> jump_m 5)
+        # but within jump_m + max_speed*gap (5 + 15*0.4 = 11).
+        # Stamp relative to _last_stamp_ns so wall-clock advance cannot
+        # push the gap over max_input_gap_s.
+        gap_ns = 400_000_000
+        next_ns = node._last_stamp_ns + gap_ns
         msg.pose.pose.position.x = 6.0
-        _stamp_odom(msg, node, seq_ns=3_000_000_000)
+        msg.header.stamp.sec = next_ns // 1_000_000_000
+        msg.header.stamp.nanosec = next_ns % 1_000_000_000
+        node._lp_rx_ns = node.get_clock().now().nanoseconds
+        node._on_odom(msg)
+        assert node._yaw_off == aligned_yaw
+        assert node._translation is not None
+        assert len(sent) == 2
+    finally:
+        node.destroy_node()
+        if ctx_owner:
+            rclpy.shutdown()
+
+
+def test_node_long_gap_with_teleport_clears_alignment():
+    """A long OV outage plus a 30 m jump must clear the stale alignment."""
+    q = _q_yaw(0.0)
+    rclpy = pytest.importorskip('rclpy')
+    from nav_msgs.msg import Odometry
+    from drone_localization.vision_px4_bridge import VisionPx4Bridge
+
+    ctx_owner = not rclpy.ok()
+    if ctx_owner:
+        rclpy.init()
+    node = VisionPx4Bridge()
+    try:
+        sent = []
+        node._pub = type('P', (), {'publish': lambda self, m: sent.append(m)})()
+        node._gate_on = False
+        node._px4_ts_us = 1_000_000
+        node._lp_rx_ns = node.get_clock().now().nanoseconds
+        node._px4_pos = (0.0, 0.0, -5.0)
+        node._px4_xy_valid = node._px4_z_valid = True
+        node._px4_heading = 0.0
+        node._px4_yaw_rate = 0.0
+        node._yaw_still_s = 10.0
+        msg = Odometry()
+        o = msg.pose.pose.orientation
+        o.x, o.y, o.z, o.w = q
+        msg.pose.pose.position.z = 5.0
+        _stamp_odom(msg, node, seq_ns=0)
+        node._on_odom(msg)
+        assert node._yaw_off is not None
+        reset_before = node._reset_counter
+        # 3 s >> max_input_gap_s (0.5); without the cap, jump_limit would be
+        # 5 + 15*3 = 50 and a 30 m teleport would keep the stale alignment.
+        gap_ns = 3_000_000_000
+        next_ns = node._last_stamp_ns + gap_ns
+        msg.pose.pose.position.x = 30.0
+        msg.header.stamp.sec = next_ns // 1_000_000_000
+        msg.header.stamp.nanosec = next_ns % 1_000_000_000
+        node._lp_rx_ns = node.get_clock().now().nanoseconds
+        node._on_odom(msg)
+        assert node._yaw_off is None
+        assert node._translation is None
+        assert node._reset_counter == (reset_before + 1) % 256
+    finally:
+        node.destroy_node()
+        if ctx_owner:
+            rclpy.shutdown()
+
+
+def test_node_gap_exactly_at_max_input_gap_keeps_alignment():
+    """Gap == max_input_gap_s is not a long-gap reset (gate uses strict >)."""
+    q = _q_yaw(0.0)
+    rclpy = pytest.importorskip('rclpy')
+    from nav_msgs.msg import Odometry
+    from drone_localization.vision_px4_bridge import VisionPx4Bridge
+
+    ctx_owner = not rclpy.ok()
+    if ctx_owner:
+        rclpy.init()
+    node = VisionPx4Bridge()
+    try:
+        sent = []
+        node._pub = type('P', (), {'publish': lambda self, m: sent.append(m)})()
+        node._gate_on = False
+        node._px4_ts_us = 1_000_000
+        node._lp_rx_ns = node.get_clock().now().nanoseconds
+        node._px4_pos = (0.0, 0.0, -5.0)
+        node._px4_xy_valid = node._px4_z_valid = True
+        node._px4_heading = 0.0
+        node._px4_yaw_rate = 0.0
+        node._yaw_still_s = 10.0
+        msg = Odometry()
+        o = msg.pose.pose.orientation
+        o.x, o.y, o.z, o.w = q
+        msg.pose.pose.position.z = 5.0
+        _stamp_odom(msg, node, seq_ns=0)
+        node._on_odom(msg)
+        assert node._yaw_off is not None
+        aligned_yaw = node._yaw_off
+        # Exactly max_input_gap_s (0.5 s); 6 m step needs the speed allowance
+        # (limit = 5 + 15*0.5 = 12.5) and must not trigger the long-gap reset.
+        gap_ns = int(node._gate.max_input_gap_s * 1e9)
+        next_ns = node._last_stamp_ns + gap_ns
+        msg.pose.pose.position.x = 6.0
+        msg.header.stamp.sec = next_ns // 1_000_000_000
+        msg.header.stamp.nanosec = next_ns % 1_000_000_000
         node._lp_rx_ns = node.get_clock().now().nanoseconds
         node._on_odom(msg)
         assert node._yaw_off == aligned_yaw
