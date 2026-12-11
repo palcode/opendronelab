@@ -4,6 +4,8 @@
 **Status:** Phase 0 baseline definition  
 **Test status:** Not yet tested (planned Phase 1)
 
+Automated resolution of Docker/CI pins (no image build): see [DOCKER_PINS.md](DOCKER_PINS.md) and `scripts/check_docker_pins.py`.
+
 ## Baseline Configuration
 
 This matrix pins the exact software versions for the OpenDroneLab development environment. All versions are sourced from current official documentation as of November 2026.

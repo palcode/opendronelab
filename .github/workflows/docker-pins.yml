@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (C) 2026 Pallab Sarkar
+#
+# Resolve Docker/dependency pins without building the full opendronelab-dev
+# image. Catches "pinned version disappeared upstream" breakage early.
+#
+# Pins (immutable commit SHAs, not floating tags) — same as ci.yml:
+#   actions/checkout      v7.0.1  3d3c42e5aac5ba805825da76410c181273ba90b1
+
+name: Docker pins
+
+on:
+  pull_request:
+    paths:
+      - docker/**
+      - requirements-ci.txt
+      - requirements-docs.txt
+      - scripts/check_docker_pins.py
+      - scripts/build-workspace.sh
+      - .github/workflows/docker-pins.yml
+  schedule:
+    # Weekly Monday 06:15 UTC
+    - cron: "15 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-pins-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check-pins:
+    name: resolve docker pins
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: List parsed pins
+        run: python3 scripts/check_docker_pins.py --list
+
+      - name: Resolve pins
+        run: python3 scripts/check_docker_pins.py
