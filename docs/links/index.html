@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="Learn how autonomous drones actually work. Free beginner series: ROS 2, PX4, VIO, and SLAM. Robotics Tech Show and OpenDroneLab.">
+  <title>Robotics Tech Show · OpenDroneLab</title>
+  <link rel="canonical" href="https://palcode.github.io/opendronelab/links/">
+  <link rel="icon" href="../media/logo-dark.svg" type="image/svg+xml">
+  <style>
+    :root {
+      --navy: #071421;
+      --navy-card: #0b1f33;
+      --cyan: #3ee0ff;
+      --cyan-deep: #14c4e8;
+      --ink: #f4f6f8;
+      --muted: #b7c4d4;
+      --line: rgba(62, 224, 255, 0.28);
+      --shadow: 0 18px 50px rgba(0, 0, 0, 0.35);
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      min-height: 100%;
+    }
+
+    body {
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      color: var(--ink);
+      background:
+        radial-gradient(1200px 600px at 50% -10%, rgba(62, 224, 255, 0.16), transparent 55%),
+        radial-gradient(700px 420px at 100% 100%, rgba(25, 195, 177, 0.12), transparent 50%),
+        var(--navy);
+      line-height: 1.45;
+    }
+
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      background-image:
+        linear-gradient(rgba(62, 224, 255, 0.05) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(62, 224, 255, 0.05) 1px, transparent 1px);
+      background-size: 28px 28px;
+      mask-image: radial-gradient(circle at 50% 20%, #000 0%, transparent 75%);
+    }
+
+    .wrap {
+      position: relative;
+      width: min(440px, calc(100% - 32px));
+      margin: 0 auto;
+      padding: max(28px, env(safe-area-inset-top)) 0 max(36px, env(safe-area-inset-bottom));
+    }
+
+    .card {
+      background: linear-gradient(180deg, rgba(11, 31, 51, 0.92), rgba(7, 20, 33, 0.88));
+      border: 1px solid var(--line);
+      border-radius: 28px;
+      box-shadow: var(--shadow);
+      padding: 28px 20px 22px;
+      text-align: center;
+    }
+
+    .mark {
+      width: 72px;
+      height: 72px;
+      margin: 0 auto 14px;
+      display: grid;
+      place-items: center;
+      border-radius: 22px;
+      background: rgba(62, 224, 255, 0.08);
+      border: 1px solid var(--line);
+    }
+
+    .mark svg { width: 46px; height: 46px; display: block; }
+
+    .eyebrow {
+      margin: 0;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      font-size: 0.72rem;
+      font-weight: 700;
+      color: var(--cyan);
+    }
+
+    h1 {
+      margin: 8px 0 0;
+      font-size: 1.55rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+    }
+
+    h1 span {
+      display: block;
+      margin-top: 2px;
+      font-size: 1.05rem;
+      font-weight: 650;
+      color: var(--cyan);
+    }
+
+    .tagline {
+      margin: 14px auto 0;
+      max-width: 34ch;
+      color: var(--muted);
+      font-size: 0.98rem;
+    }
+
+    .links {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-top: 22px;
+    }
+
+    a.btn {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-height: 52px;
+      padding: 12px 16px;
+      border-radius: 14px;
+      text-decoration: none;
+      font-weight: 700;
+      font-size: 1rem;
+      color: var(--ink);
+      background: rgba(244, 246, 248, 0.04);
+      border: 1px solid rgba(244, 246, 248, 0.14);
+      transition: transform 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+    }
+
+    a.btn:hover {
+      background: rgba(62, 224, 255, 0.1);
+      border-color: var(--cyan);
+    }
+
+    a.btn:active { transform: translateY(1px); }
+
+    a.btn:focus-visible {
+      outline: 3px solid var(--cyan);
+      outline-offset: 3px;
+    }
+
+    a.btn.primary {
+      flex-direction: column;
+      gap: 1px;
+      color: #06202c;
+      background: linear-gradient(180deg, #7af0ff, var(--cyan-deep));
+      border-color: transparent;
+    }
+
+    a.btn.primary:hover {
+      background: linear-gradient(180deg, #c8fbff, var(--cyan));
+    }
+
+    .hint {
+      display: block;
+      font-size: 0.75rem;
+      font-weight: 650;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      opacity: 0.72;
+    }
+
+    a.btn.primary .hint { color: #0b3a4a; }
+
+    footer {
+      margin-top: 16px;
+      color: var(--muted);
+      font-size: 0.82rem;
+    }
+
+    footer a {
+      color: var(--cyan);
+      text-underline-offset: 3px;
+    }
+
+    footer a:focus-visible {
+      outline: 3px solid var(--cyan);
+      outline-offset: 3px;
+    }
+
+    @media (min-width: 720px) {
+      .wrap { padding-top: 64px; }
+      h1 { font-size: 1.75rem; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      a.btn { transition: none; }
+    }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <article class="card">
+      <div class="mark" aria-hidden="true">
+        <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <circle cx="32" cy="32" r="22" stroke="#3EE0FF" stroke-opacity="0.35" stroke-width="1.5"/>
+          <path d="M18 18 L46 46 M46 18 L18 46" stroke="#F4F6F8" stroke-width="2.2" stroke-linecap="round"/>
+          <circle cx="18" cy="18" r="5.5" stroke="#3EE0FF" stroke-width="2"/>
+          <circle cx="46" cy="18" r="5.5" stroke="#3EE0FF" stroke-width="2"/>
+          <circle cx="18" cy="46" r="5.5" stroke="#3EE0FF" stroke-width="2"/>
+          <circle cx="46" cy="46" r="5.5" stroke="#3EE0FF" stroke-width="2"/>
+          <circle cx="32" cy="32" r="3.2" fill="#3EE0FF"/>
+        </svg>
+      </div>
+      <p class="eyebrow">YouTube · Instagram</p>
+      <h1>
+        Robotics Tech Show
+        <span>OpenDroneLab</span>
+      </h1>
+      <p class="tagline">Learn how autonomous drones actually work. Free beginner series: ROS 2 · PX4 · VIO · SLAM.</p>
+
+      <nav class="links" aria-label="Robotics Tech Show links">
+        <a class="btn primary" href="https://www.youtube.com/playlist?list=PLF6dnh6qHfwI">
+          <span>▶️ Watch the series</span>
+          <span class="hint">YouTube playlist</span>
+        </a>
+        <a class="btn" href="https://www.youtube.com/@RoboticsTechShow">YouTube channel</a>
+        <a class="btn" href="https://www.instagram.com/roboticstechshow/">Instagram</a>
+        <a class="btn" href="https://github.com/palcode/opendronelab">🛠️ Code on GitHub</a>
+        <a class="btn" href="https://github.com/palcode/opendronelab">⭐ Star the repo</a>
+
+        <!--
+          Future button: Support this project (GitHub Sponsors).
+          Uncomment and set the sponsors URL when a sponsors page exists.
+          <a class="btn" href="">Support this project</a>
+        -->
+
+        <!--
+          Future section: Gear used in the series (affiliate links).
+          Uncomment and replace each href when those links exist. Do not add placeholder store URLs.
+          <section aria-label="Gear used in the series">
+            <a class="btn" href="">Gear used in the series</a>
+          </section>
+        -->
+      </nav>
+
+      <footer>
+        A personal open-source learning project.
+        <a href="https://palcode.github.io/opendronelab/">Docs</a>
+      </footer>
+    </article>
+  </main>
+</body>
+</html>
