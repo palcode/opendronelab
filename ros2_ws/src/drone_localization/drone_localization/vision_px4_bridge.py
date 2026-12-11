@@ -50,18 +50,32 @@ Input hygiene (ODL-130): an OpenVINS sample with a non-finite position is
 dropped (never forwarded to PX4) and does not replace the last pose used for
 reset/jump detection, so a jump right after a NaN sample is still caught.
 A sample whose header stamp is not newer than the last forwarded one is
-dropped. Alignment needs a finite OV yaw. Output timestamps come from
-vehicle_local_position.timestamp (PX4 clock). If that message is older
+dropped. Alignment needs a finite OV yaw. Output timestamps come from an extrapolated PX4 clock: the last
+vehicle_local_position.timestamp plus the time since that message was
+received on the ROS/sim clock, so consecutive EV samples stay monotonic
+even when local_position is slower than OpenVINS. timestamp_sample is
+that value minus the OpenVINS message age. If local_position is older
 than max_local_position_age_s (default 0.5 s, the ODL-130 design choice;
 the same limit the publish gate uses) the sample is dropped so EV
 timestamps cannot freeze. The check applies even when ev_gate_enable is
-false. A value <= 0 disables it.
+false. A value <= 0 disables it. The same age limit is also required
+before the first in-air alignment is stored, so a stalled local_position
+cannot become the locked yaw/translation for the flight.
 
-In-air reset: after an OV jump (> align_reset_jump_m) the alignment is
+OpenVINS samples older than max_ov_age_s (default 0.5 s) are dropped
+(gate reason / log: OV latency) instead of being stamped as fresh. Only
+a negative age, or a sample taken before /clock is flowing (now == 0),
+is clamped to age 0. A max_ov_age_s <= 0 disables the drop.
+
+In-air reset: after an OV jump larger than align_reset_jump_m plus the
+distance max_speed_mps allows over the sample gap (so a transport
+dropout while moving is not treated as a VIO reset) the alignment is
 cleared and is only re-estimated near the ground (|z| <= align_max_abs_z),
 so after an in-air OpenVINS reset nothing is published until the vehicle
 is back near the ground. This is deliberate: an in-air re-align against
-PX4's own estimate could lock in a divergent offset.
+PX4's own estimate could lock in a divergent offset. True OV teleports
+of tens of meters still clear; a max_speed_mps <= 0 keeps the absolute
+jump threshold only.
 
 Publish gate (ODL-147): vehicle_visual_odometry is only published while the
 vehicle is armed and airborne and OpenVINS looks healthy. Publishing stops
@@ -117,10 +131,11 @@ from __future__ import annotations
 
 import math
 import re
-from typing import Optional, Tuple
+from typing import Optional, Tuple, Union
 
 import numpy as np
 import rclpy
+from rcl_interfaces.msg import ParameterDescriptor
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
 from nav_msgs.msg import Odometry
@@ -247,6 +262,17 @@ def compute_ned_alignment(
 # still trusted (PX4 publishes it at tens of Hz).
 YAW_RATE_MAX_SAMPLE_DT_S = 0.25
 
+# Float params declared with dynamic_typing so CLI int overrides
+# (align_min_still_s:=6) are accepted.
+_FLOAT_PARAM_DESC = ParameterDescriptor(dynamic_typing=True)
+
+
+def as_float_param(name: str, value: Union[int, float]) -> float:
+    """Return a numeric ROS parameter as float (ints accepted)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f'{name} must be a number, got {value!r}')
+    return float(value)
+
 
 def yaw_rate_allows_align(
     yaw_rate_rad_s: Optional[float],
@@ -372,8 +398,8 @@ class EvPublishGate:
 class VisionPx4Bridge(Node):
     """Align OpenVINS local Z-up odom to PX4 local NED visual odometry."""
 
-    def __init__(self) -> None:
-        super().__init__('vision_px4_bridge')
+    def __init__(self, **kwargs) -> None:
+        super().__init__('vision_px4_bridge', **kwargs)
         self.declare_parameter('input_topic', '/ov_msckf/odomimu')
         self.declare_parameter('output_topic', '/fmu/in/vehicle_visual_odometry')
         self.declare_parameter(
@@ -387,10 +413,12 @@ class VisionPx4Bridge(Node):
         self.declare_parameter('align_max_abs_z', 1.5)  # only (re)align near ground
         # New yaw take only while |d(heading)/dt| is at or below this (ODL-146).
         # Negative disables the freeze. Units: degrees per second.
-        self.declare_parameter('align_max_yaw_rate_deg_s', 5.0)
+        # dynamic_typing: CLI int overrides (:=5) must not raise.
+        self.declare_parameter(
+            'align_max_yaw_rate_deg_s', 5.0, _FLOAT_PARAM_DESC)
         # ... and only after the rate has stayed that low this long (seconds;
         # 0 disables). EKF2 heading converges for several seconds after takeoff.
-        self.declare_parameter('align_min_still_s', 6.0)
+        self.declare_parameter('align_min_still_s', 6.0, _FLOAT_PARAM_DESC)
         # When False, orientation is NaN so EKF2 should use EV_CTRL without yaw.
         # Publish gate (ODL-147, see module doc).
         self.declare_parameter('ev_gate_enable', True)
@@ -400,6 +428,8 @@ class VisionPx4Bridge(Node):
         self.declare_parameter('ev_origin_bootstrap', False)
         self.declare_parameter('max_input_gap_s', 0.5)
         self.declare_parameter('max_local_position_age_s', 0.5)
+        # Drop OV samples older than this (sim/ROS clock age); <=0 disables.
+        self.declare_parameter('max_ov_age_s', 0.5)
         # Must exceed PX4's 1 Hz land_detected heartbeat (see module doc).
         self.declare_parameter('max_land_state_age_s', 2.0)
         self.declare_parameter('max_position_variance', 1.0)  # m^2
@@ -431,12 +461,17 @@ class VisionPx4Bridge(Node):
         self._jump_m = float(self.get_parameter('align_reset_jump_m').value)
         self._align_max_abs_z = float(self.get_parameter('align_max_abs_z').value)
         self._align_min_still_s = max(
-            0.0, float(self.get_parameter('align_min_still_s').value))
+            0.0, as_float_param(
+                'align_min_still_s',
+                self.get_parameter('align_min_still_s').value))
         self._align_max_yaw_rate = math.radians(
-            float(self.get_parameter('align_max_yaw_rate_deg_s').value)
+            as_float_param(
+                'align_max_yaw_rate_deg_s',
+                self.get_parameter('align_max_yaw_rate_deg_s').value)
         )
         self._ev_origin_bootstrap = bool(
             self.get_parameter('ev_origin_bootstrap').value)
+        self._max_ov_age_s = float(self.get_parameter('max_ov_age_s').value)
         self._gate_on = bool(self.get_parameter('ev_gate_enable').value)
         self._gate = EvPublishGate(
             stop_when_landed=self.get_parameter('stop_when_landed').value,
@@ -461,6 +496,7 @@ class VisionPx4Bridge(Node):
         self._last_stamp_ns: Optional[int] = None
         self._dropped_nonfinite = 0
         self._dropped_old = 0
+        self._dropped_ov_age = 0
         self._yaw_off: Optional[float] = None
         self._ever_aligned = False
         self._translation: Optional[Tuple[float, float, float]] = None
@@ -503,24 +539,34 @@ class VisionPx4Bridge(Node):
         self._armed = int(msg.arming_state) == VehicleStatus.ARMING_STATE_ARMED
         self._status_rx_ns = self.get_clock().now().nanoseconds
 
+    def _reset_yaw_stillness(self) -> None:
+        self._px4_yaw_rate = None
+        self._yaw_still_since_us = None
+        self._yaw_still_s = 0.0
+
     def _on_local_position(self, msg: VehicleLocalPosition) -> None:
         self._lp_rx_ns = self.get_clock().now().nanoseconds
         ts_us = int(msg.timestamp)
         heading = float(msg.heading)
-        if (
+        if not math.isfinite(heading):
+            # Non-finite heading: fail closed (module doc). Clear rate and
+            # stillness so a NaN gap cannot keep the still timer running.
+            self._reset_yaw_stillness()
+        elif self._px4_ts_us is not None and ts_us < self._px4_ts_us:
+            # PX4/SITL restart (timestamp went backwards): start a new
+            # stillness timeline; do not keep the previous session's still_s.
+            self._reset_yaw_stillness()
+        elif (
             self._px4_ts_us is not None
             and self._px4_heading is not None
             and ts_us > self._px4_ts_us
-            and math.isfinite(heading)
             and math.isfinite(self._px4_heading)
         ):
             dt_s = (ts_us - self._px4_ts_us) * 1e-6
             if dt_s > YAW_RATE_MAX_SAMPLE_DT_S:
                 # A gap in the local-position stream (DDS drop, load): a
                 # heading difference over a long dt looks like a tiny rate.
-                self._px4_yaw_rate = None
-                self._yaw_still_since_us = None
-                self._yaw_still_s = 0.0
+                self._reset_yaw_stillness()
             elif dt_s > 0.0:
                 self._px4_yaw_rate = wrap_pi(heading - self._px4_heading) / dt_s
                 if yaw_rate_allows_align(
@@ -538,21 +584,39 @@ class VisionPx4Bridge(Node):
         self._px4_xy_valid = bool(msg.xy_valid)
         self._px4_z_valid = bool(msg.z_valid)
 
+    def _local_position_is_fresh(self) -> bool:
+        """True when LP age is within max_local_position_age_s (or check off)."""
+        limit = self._gate.max_local_position_age_s
+        if limit <= 0.0 or self._lp_rx_ns is None:
+            # No receive time: tests that inject _px4_* without
+            # _on_local_position leave _lp_rx_ns unset; treat as fresh.
+            return True
+        age_s = (self.get_clock().now().nanoseconds - self._lp_rx_ns) / 1e9
+        return age_s <= limit
+
     def _try_align(
         self,
         ov_ned: Tuple[float, float, float],
         ov_ned_yaw: float,
         quiet: bool = False,
     ) -> bool:
+        # Locals so mypy keeps Optional narrowing (a bool flag does not).
+        px4_pos = self._px4_pos
+        px4_heading = self._px4_heading
+        px4_ts_us = self._px4_ts_us
         px4_pose_valid = (
-            self._px4_pos is not None
-            and self._px4_heading is not None
-            and self._px4_ts_us is not None
+            px4_pos is not None
+            and px4_heading is not None
+            and px4_ts_us is not None
             and self._px4_xy_valid
             and self._px4_z_valid
-            and math.isfinite(self._px4_heading)
+            and math.isfinite(px4_heading)
         )
         if not math.isfinite(ov_ned_yaw):
+            return False
+        # Same age limit as the publish / ODL-130 drop: a stalled LP must
+        # not become the stored first in-air alignment.
+        if not self._local_position_is_fresh():
             return False
         if not px4_pose_valid:
             # No PX4 local origin yet (GPS off, EV not yet fused). The
@@ -566,11 +630,11 @@ class VisionPx4Bridge(Node):
             # settled under the same stillness/rate rules as a normal
             # first take (ODL-146), even if xy is not valid. If the
             # heading is missing, non-finite, or not settled, wait.
-            if self._px4_ts_us is None:
+            if px4_ts_us is None:
                 return False
             if (
-                self._px4_heading is None
-                or not math.isfinite(self._px4_heading)
+                px4_heading is None
+                or not math.isfinite(px4_heading)
                 or not yaw_rate_allows_align(
                     self._px4_yaw_rate, self._align_max_yaw_rate
                 )
@@ -593,7 +657,9 @@ class VisionPx4Bridge(Node):
                     throttle_duration_sec=2.0,
                 )
                 return False
-            yaw_off = wrap_pi(self._px4_heading - ov_ned_yaw)
+            # px4_heading narrowed: not None and finite (checked above).
+            assert px4_heading is not None
+            yaw_off = wrap_pi(px4_heading - ov_ned_yaw)
             xr, yr = rotate_yaw_xy(ov_ned[0], ov_ned[1], yaw_off)
             translation = (-xr, -yr, -ov_ned[2])
             self._yaw_off, self._translation = yaw_off, translation
@@ -607,10 +673,12 @@ class VisionPx4Bridge(Node):
                     f'{translation[2]:.3f})'
                 )
             return True
+        # Narrowed by px4_pose_valid.
+        assert px4_pos is not None and px4_heading is not None
         # Refuse in-air / post-land divergent re-align (OV can jump tens of meters).
         # The very first alignment of this node is exempt (ODL-146): OV starts
         # during the climb and the yaw freeze may hold it until hover.
-        if self._ever_aligned and abs(self._px4_pos[2]) > self._align_max_abs_z:
+        if self._ever_aligned and abs(px4_pos[2]) > self._align_max_abs_z:
             return False
         if self._yaw_off is None:
             if (
@@ -636,16 +704,16 @@ class VisionPx4Bridge(Node):
                 )
                 return False
             yaw_off, translation = compute_ned_alignment(
-                ov_ned, ov_ned_yaw, self._px4_pos, self._px4_heading
+                ov_ned, ov_ned_yaw, px4_pos, px4_heading
             )
         else:
             # Keep yaw after an OV reset; only refresh translation.
             yaw_off = self._yaw_off
             xr, yr = rotate_yaw_xy(ov_ned[0], ov_ned[1], yaw_off)
             translation = (
-                self._px4_pos[0] - xr,
-                self._px4_pos[1] - yr,
-                self._px4_pos[2] - ov_ned[2],
+                px4_pos[0] - xr,
+                px4_pos[1] - yr,
+                px4_pos[2] - ov_ned[2],
             )
         self._yaw_off, self._translation = yaw_off, translation
         self._ever_aligned = True
@@ -677,6 +745,21 @@ class VisionPx4Bridge(Node):
                 f'Dropping out-of-order OV sample (total {self._dropped_old})',
                 throttle_duration_sec=5.0)
             return
+        now_ns = self.get_clock().now().nanoseconds
+        # Drop stale OV (backlog under load). Clamp only negative ages or
+        # samples from before /clock is flowing (now_ns == 0); do not map
+        # large positive ages to 0 (that stamped old poses as fresh).
+        if now_ns == 0 or stamp_ns > now_ns:
+            ov_age_s = 0.0
+        else:
+            ov_age_s = (now_ns - stamp_ns) / 1e9
+        if self._max_ov_age_s > 0.0 and ov_age_s > self._max_ov_age_s:
+            self._dropped_ov_age += 1
+            self.get_logger().warn(
+                f'Dropping OV sample: OV latency {ov_age_s:.2f} s > '
+                f'{self._max_ov_age_s:g} s (total {self._dropped_ov_age})',
+                throttle_duration_sec=5.0)
+            return
         input_gap_s = (
             0.0 if self._last_stamp_ns is None
             else (stamp_ns - self._last_stamp_ns) / 1e9)
@@ -689,13 +772,20 @@ class VisionPx4Bridge(Node):
         pos = np.array(ov_ned, dtype=np.float64)
         if self._last_ov_ned is not None:
             jump = float(np.linalg.norm(pos - self._last_ov_ned))
-            if jump > self._jump_m:
+            # Allow align_reset_jump_m + max_speed*dt so a transport
+            # dropout while moving is not treated as a VIO reset.
+            speed_lim = self._gate.max_speed_mps
+            if speed_lim > 0.0 and input_gap_s > 0.0:
+                jump_limit = self._jump_m + speed_lim * input_gap_s
+            else:
+                jump_limit = self._jump_m
+            if jump > jump_limit:
                 self._reset_counter = (self._reset_counter + 1) % 256
                 self._yaw_off = None
                 self._translation = None
                 self.get_logger().warn(
-                    f'OV jump {jump:.1f} m — clearing NED alignment '
-                    f'(reset_counter={self._reset_counter})'
+                    f'OV jump {jump:.1f} m > {jump_limit:.1f} m — clearing '
+                    f'NED alignment (reset_counter={self._reset_counter})'
                 )
         self._last_ov_ned = pos
 
@@ -772,17 +862,25 @@ class VisionPx4Bridge(Node):
                 self._yaw_off,
             )
 
-        # PX4 clock domain: local_position.timestamp is "now" in PX4 µs.
-        # OpenVINS header is sim/ROS clock; age = now_sim - stamp_sim.
+        # PX4 clock domain: extrapolate local_position.timestamp with the
+        # ROS/sim time since that LP was received so EV stamps stay
+        # monotonic between 50 Hz LP samples (and during a short LP stall
+        # under max_local_position_age_s). OpenVINS age is on sim/ROS clock.
         now_ns = self.get_clock().now().nanoseconds
-        age_us = max(0, int((now_ns - stamp_ns) / 1000))
-        # Clamp absurd ages (e.g. before /clock is flowing) to 0.
-        if age_us > 2_000_000:
+        if now_ns == 0 or stamp_ns > now_ns:
             age_us = 0
+        else:
+            age_us = int((now_ns - stamp_ns) / 1000)
+        if self._lp_rx_ns is not None:
+            px4_now_us = self._px4_ts_us + max(
+                0, int((now_ns - self._lp_rx_ns) / 1000))
+        else:
+            # Tests that inject _px4_ts_us without _on_local_position.
+            px4_now_us = self._px4_ts_us
 
         out = VehicleOdometry()
-        out.timestamp = self._px4_ts_us
-        out.timestamp_sample = max(0, self._px4_ts_us - age_us)
+        out.timestamp = px4_now_us
+        out.timestamp_sample = max(0, px4_now_us - age_us)
         out.pose_frame = VehicleOdometry.POSE_FRAME_NED
         out.position = np.array([x_a, y_a, z_a], dtype=np.float32)
 

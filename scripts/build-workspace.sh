@@ -7,40 +7,57 @@ set -euo pipefail
 
 echo "[INFO] Building ROS 2 workspace inside container..."
 
-# Check if we're inside the container
-if [ ! -f /opt/ros/jazzy/setup.bash ]; then
-    echo "[ERROR] This script must run inside the container."
-    echo "[INFO] Use: docker exec -u \$(id -u):\$(id -g) -e HOME=/tmp -it odl-sim bash -lc '/workspace/scripts/build-workspace.sh'"
-    exit 1
-fi
-
-# Source ROS 2
-# shellcheck source=/dev/null
-set +u; source /opt/ros/jazzy/setup.bash; set -u
-
 # px4_msgs is pinned to one commit of PX4/px4_msgs release/1.17 (the
 # messages for PX4 v1.17), so every machine builds the same definitions
 # (ODL-124). To move the pin: change PX4_MSGS_COMMIT, then rebuild px4_msgs
 # (remove /data/ros2_build/deps/build and install by hand; never automatic).
+# ODL_PX4_MSGS_ROOT overrides the deps tree (unit tests); default unchanged.
 PX4_MSGS_BRANCH="release/1.17"
 PX4_MSGS_COMMIT="86d8239e962f6939e05c3737784f60c02fa884db"
-PX4_MSGS_SRC=/data/ros2_build/deps/src/px4_msgs
-PX4_MSGS_STAMP=/data/ros2_build/deps/install/.px4_msgs_commit
+ODL_PX4_MSGS_ROOT="${ODL_PX4_MSGS_ROOT:-/data/ros2_build/deps}"
+PX4_MSGS_SRC="${ODL_PX4_MSGS_ROOT}/src/px4_msgs"
+PX4_MSGS_STAMP="${ODL_PX4_MSGS_ROOT}/install/.px4_msgs_commit"
+# Persists across runs: a checkout/move this process saw must not let a
+# later rerun stamp an install built from the previous commit (PX4_MSGS_MOVED
+# alone is per-process and was defeated by a plain second VERIFY_ONLY run).
+PX4_MSGS_NEEDS_REBUILD="${ODL_PX4_MSGS_ROOT}/install/.px4_msgs_needs_rebuild"
 PX4_MSGS_MOVED=0
+
+px4_msgs_mark_needs_rebuild() {
+    mkdir -p "${ODL_PX4_MSGS_ROOT}/install"
+    touch "${PX4_MSGS_NEEDS_REBUILD}"
+}
+
+# Check if we're inside the container (host VERIFY_ONLY tests may skip).
+if [ ! -f /opt/ros/jazzy/setup.bash ]; then
+    if [ "${ODL_PX4_MSGS_HOST_CHECK:-0}" = "1" ] && [ "${PX4_MSGS_VERIFY_ONLY:-0}" = "1" ]; then
+        echo "[INFO] Host VERIFY_ONLY px4_msgs check (ODL_PX4_MSGS_HOST_CHECK=1; ROS not sourced)"
+    else
+        echo "[ERROR] This script must run inside the container."
+        echo "[INFO] Use: docker exec -u \$(id -u):\$(id -g) -e HOME=/tmp -it odl-sim bash -lc '/workspace/scripts/build-workspace.sh'"
+        exit 1
+    fi
+else
+    # Source ROS 2
+    # shellcheck source=/dev/null
+    set +u; source /opt/ros/jazzy/setup.bash; set -u
+fi
 
 # Build px4_msgs first (colcon needs packages under src/)
 echo "[INFO] Building px4_msgs dependencies..."
-mkdir -p /data/ros2_build/deps/src
+mkdir -p "${ODL_PX4_MSGS_ROOT}/src"
 if [ ! -d "${PX4_MSGS_SRC}" ]; then
     # Accept a prior non-src clone from earlier sessions
-    if [ -d /data/ros2_build/deps/px4_msgs ] && [ ! -d /data/ros2_build/deps/src/px4_msgs ]; then
+    if [ -d "${ODL_PX4_MSGS_ROOT}/px4_msgs" ] && [ ! -d "${ODL_PX4_MSGS_ROOT}/src/px4_msgs" ]; then
         echo "[INFO] Moving existing px4_msgs into src/ for colcon layout..."
-        mv /data/ros2_build/deps/px4_msgs /data/ros2_build/deps/src/px4_msgs
+        mv "${ODL_PX4_MSGS_ROOT}/px4_msgs" "${ODL_PX4_MSGS_ROOT}/src/px4_msgs"
         PX4_MSGS_MOVED=1
-    elif [ -d /data/ros2_deps/px4_msgs ] && [ ! -d /data/ros2_build/deps/src/px4_msgs ]; then
+        px4_msgs_mark_needs_rebuild
+    elif [ -d /data/ros2_deps/px4_msgs ] && [ ! -d "${ODL_PX4_MSGS_ROOT}/src/px4_msgs" ]; then
         echo "[INFO] Linking px4_msgs from /data/ros2_deps into src/..."
-        ln -s /data/ros2_deps/px4_msgs /data/ros2_build/deps/src/px4_msgs
+        ln -s /data/ros2_deps/px4_msgs "${ODL_PX4_MSGS_ROOT}/src/px4_msgs"
         PX4_MSGS_MOVED=1
+        px4_msgs_mark_needs_rebuild
     else
         echo "[INFO] Cloning px4_msgs ${PX4_MSGS_BRANCH} @ ${PX4_MSGS_COMMIT}..."
         git clone -b "${PX4_MSGS_BRANCH}" --depth 1 https://github.com/PX4/px4_msgs.git \
@@ -63,6 +80,7 @@ if [ "$(px4_msgs_head)" != "${PX4_MSGS_COMMIT}" ]; then
     git -C "${PX4_MSGS_SRC}" checkout -q "${PX4_MSGS_COMMIT}"
     # The existing install, if any, was built from the previous commit.
     PX4_MSGS_MOVED=1
+    px4_msgs_mark_needs_rebuild
 fi
 if [ "$(px4_msgs_head)" != "${PX4_MSGS_COMMIT}" ]; then
     echo "[ERROR] px4_msgs HEAD $(px4_msgs_head) != pin ${PX4_MSGS_COMMIT}" >&2
@@ -70,7 +88,7 @@ if [ "$(px4_msgs_head)" != "${PX4_MSGS_COMMIT}" ]; then
 fi
 echo "[INFO] px4_msgs source at pin ${PX4_MSGS_COMMIT}"
 
-cd /data/ros2_build/deps
+cd "${ODL_PX4_MSGS_ROOT}"
 if [ ! -f install/setup.bash ]; then
     if [ "${PX4_MSGS_VERIFY_ONLY:-0}" = "1" ]; then
         echo "[ERROR] px4_msgs is not built yet (PX4_MSGS_VERIFY_ONLY=1, not building)" >&2
@@ -82,14 +100,18 @@ if [ ! -f install/setup.bash ]; then
         --install-base install \
         --cmake-args -DCMAKE_BUILD_TYPE=Release
     echo "${PX4_MSGS_COMMIT}" > "${PX4_MSGS_STAMP}"
+    rm -f "${PX4_MSGS_NEEDS_REBUILD}"
 else
     built="$(cat "${PX4_MSGS_STAMP}" 2>/dev/null || true)"
+    if [ -f "${PX4_MSGS_NEEDS_REBUILD}" ] || [ "${PX4_MSGS_MOVED}" = "1" ]; then
+        # Fail closed across reruns: do not stamp an install that may predate
+        # the checkout/move (MOVED is per-process; the marker persists).
+        echo "[ERROR] px4_msgs source was moved, linked into src/, or checked out to the pin, but the existing install has not been rebuilt against that source." >&2
+        echo "[ERROR] Not recording the pin stamp until a successful build of this source. Remove ${ODL_PX4_MSGS_ROOT}/build and ${ODL_PX4_MSGS_ROOT}/install, then rerun." >&2
+        px4_msgs_mark_needs_rebuild
+        exit 1
+    fi
     if [ -z "${built}" ]; then
-        if [ "${PX4_MSGS_MOVED}" = "1" ]; then
-            echo "[ERROR] px4_msgs source was moved, linked into src/, or checked out to the pin on this run, but the existing install has no commit stamp." >&2
-            echo "[ERROR] Not recording the pin stamp until a successful build of this source. Remove /data/ros2_build/deps/build and /data/ros2_build/deps/install, then rerun." >&2
-            exit 1
-        fi
         # Built before the pin existed, and this run did not move, link, or
         # check out the source: the source was already at the pin, so record
         # the stamp rather than force a rebuild.
@@ -97,7 +119,7 @@ else
         echo "${PX4_MSGS_COMMIT}" > "${PX4_MSGS_STAMP}"
     elif [ "${built}" != "${PX4_MSGS_COMMIT}" ]; then
         echo "[ERROR] px4_msgs install was built from ${built}, pin is ${PX4_MSGS_COMMIT}." >&2
-        echo "[ERROR] Rebuild it: remove /data/ros2_build/deps/build and /data/ros2_build/deps/install, then rerun." >&2
+        echo "[ERROR] Rebuild it: remove ${ODL_PX4_MSGS_ROOT}/build and ${ODL_PX4_MSGS_ROOT}/install, then rerun." >&2
         exit 1
     fi
     echo "[INFO] px4_msgs already built at the pin, skipping."
@@ -109,7 +131,7 @@ fi
 
 # Source px4_msgs
 # shellcheck source=/dev/null
-set +u; source /data/ros2_build/deps/install/setup.bash; set -u
+set +u; source "${ODL_PX4_MSGS_ROOT}/install/setup.bash"; set -u
 
 # px4-ros2-interface-lib (px4_ros2_cpp) is optional. No package in ros2_ws
 # currently depends on it: drone_flight_cpp uses classic OFFBOARD via px4_msgs

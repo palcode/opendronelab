@@ -840,13 +840,22 @@ time domain.
 **Bridge fix:** `vision_px4_bridge` waits for valid
 `/fmu/out/vehicle_local_position_v1`, estimates a constant yaw offset
 (`heading_px4 - yaw_ov_ned`) plus translation, publishes aligned NED position
-(and optionally velocity), and sets `timestamp` / `timestamp_sample` from the
-PX4 clock minus OV message age on the sim clock. Re-aligns if OV jumps by
-`align_reset_jump_m` (default 5 m), but only while `|z_ned| < align_max_abs_z`
-(default 1.5 m) so post-land OV divergence cannot yank EKF2. A new yaw take
-(the first one, or after an OV jump) is allowed only when
-`|d(heading)/dt|` is at or below `align_max_yaw_rate_deg_s` (default 5 deg/s);
-missing yaw rate fails closed, and a negative threshold disables the freeze
+(and optionally velocity), and sets `timestamp` / `timestamp_sample` from an
+extrapolated PX4 clock (`vehicle_local_position.timestamp` plus the time
+since that message was received) minus OV message age on the sim clock, so
+EV stamps stay monotonic between LP samples. The first alignment also
+requires that local_position be younger than `max_local_position_age_s`
+(same limit as the publish / ODL-130 drop). OpenVINS samples older than
+`max_ov_age_s` (default 0.5 s; `<= 0` disables) are dropped; only a
+negative age or a sample before `/clock` is flowing is clamped to age 0.
+Re-aligns if OV jumps by more than `align_reset_jump_m` (default 5 m) plus
+`max_speed_mps * dt` (so a transport dropout while moving is not treated as
+a VIO reset), but only while `|z_ned| < align_max_abs_z` (default 1.5 m) so
+post-land OV divergence cannot yank EKF2. A new yaw take (the first one, or
+after an OV jump) is allowed only when `|d(heading)/dt|` is at or below
+`align_max_yaw_rate_deg_s` (default 5 deg/s); missing or non-finite yaw
+rate fails closed (a NaN heading or a PX4 timestamp going backwards resets
+the stillness timer), and a negative threshold disables the freeze
 (ODL-146). The rate must also have stayed at or below the threshold for
 `align_min_still_s` (default 6 s; 0 disables): after takeoff EKF2 resets and
 then converges its heading for several seconds at a low rate, and a take in
