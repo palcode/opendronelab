@@ -134,6 +134,7 @@ pytest -q \
   ros2_ws/src/drone_localization/test/test_container_env.py \
   ros2_ws/src/drone_localization/test/test_vision_px4_bridge.py \
   ros2_ws/src/drone_localization/test/test_ev_publish_gate.py \
+  ros2_ws/src/drone_localization/test/test_build_workspace_stamp.py \
   ros2_ws/src/drone_localization/test/test_airframe_registry.py \
   ros2_ws/src/drone_localization/test/test_ci_test_lists.py \
   ros2_ws/src/drone_telemetry/test/test_quaternion.py

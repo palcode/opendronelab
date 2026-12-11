@@ -212,7 +212,9 @@ def test_node_stops_on_ground_and_resumes_in_air():
         def feed(x):
             m = Odometry()
             k[0] += 1
-            m.header.stamp.sec, m.header.stamp.nanosec = 100, k[0] * 1_000_000
+            ns = node.get_clock().now().nanoseconds + k[0] * 1_000_000
+            m.header.stamp.sec = ns // 1_000_000_000
+            m.header.stamp.nanosec = ns % 1_000_000_000
             m.pose.pose.orientation.w = 1.0
             m.pose.pose.position.x = x
             node._lp_rx_ns = node.get_clock().now().nanoseconds
@@ -272,7 +274,9 @@ def test_node_keeps_publishing_with_sparse_land_and_status_rates():
             node._status_rx_ns = now - 450_000_000
             node._lp_rx_ns = now
             m = Odometry()
-            m.header.stamp.sec, m.header.stamp.nanosec = 100, (i + 1) * 1_000_000
+            ns = now + (i + 1) * 1_000_000
+            m.header.stamp.sec = ns // 1_000_000_000
+            m.header.stamp.nanosec = ns % 1_000_000_000
             m.pose.pose.orientation.w = 1.0
             node._on_odom(m)
         assert len(sent) >= 38

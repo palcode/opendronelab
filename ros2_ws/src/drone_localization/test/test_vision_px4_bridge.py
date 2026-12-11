@@ -178,6 +178,15 @@ def test_bridge_uses_body_to_ned_conversion():
     assert 'enu_to_ned_velocity(' not in src
 
 
+def _stamp_odom(msg, node, age_s=0.0, seq_ns=0):
+    """Set header.stamp to node clock now minus age_s (plus seq_ns for uniqueness)."""
+    ns = node.get_clock().now().nanoseconds - int(age_s * 1e9) + int(seq_ns)
+    if ns < 0:
+        ns = 0
+    msg.header.stamp.sec = ns // 1_000_000_000
+    msg.header.stamp.nanosec = ns % 1_000_000_000
+
+
 def _run_bridge_once(q, v_body):
     """Feed one odomimu message through the real node; return what it publishes."""
     rclpy = pytest.importorskip('rclpy')
@@ -200,6 +209,7 @@ def _run_bridge_once(q, v_body):
         node._gate_on = False  # publish gate: test_ev_publish_gate.py
         # PX4 at the origin with the same heading as OV -> yaw_off = 0.
         node._px4_ts_us = 1_000_000
+        node._lp_rx_ns = node.get_clock().now().nanoseconds
         node._px4_pos = (0.0, 0.0, 0.0)
         node._px4_xy_valid = node._px4_z_valid = True
         node._px4_heading = enu_yaw_to_ned_yaw(yaw_from_quat(*q))
@@ -210,6 +220,7 @@ def _run_bridge_once(q, v_body):
         o.x, o.y, o.z, o.w = q
         t = msg.twist.twist.linear
         t.x, t.y, t.z = v_body
+        _stamp_odom(msg, node)
         node._on_odom(msg)
         assert len(sent) == 1
         return sent[0], VehicleOdometry
@@ -273,6 +284,7 @@ def test_node_holds_yaw_alignment_when_yawing():
         node._pub = type('P', (), {'publish': lambda self, m: sent.append(m)})()
         node._gate_on = False
         node._px4_ts_us = 1_000_000
+        node._lp_rx_ns = node.get_clock().now().nanoseconds
         node._px4_pos = (0.0, 0.0, 0.0)
         node._px4_xy_valid = node._px4_z_valid = True
         node._px4_heading = 0.0
@@ -280,14 +292,14 @@ def test_node_holds_yaw_alignment_when_yawing():
         msg = Odometry()
         o = msg.pose.pose.orientation
         o.x, o.y, o.z, o.w = q
-        msg.header.stamp.sec, msg.header.stamp.nanosec = 1, 0
+        _stamp_odom(msg, node, seq_ns=0)
         node._on_odom(msg)
         assert sent == []
         assert node._yaw_off is None
         # Same pose, newer stamp, now still: alignment is taken and published.
         node._px4_yaw_rate = 0.0
         node._yaw_still_s = 10.0
-        msg.header.stamp.nanosec = 1_000_000
+        _stamp_odom(msg, node, seq_ns=1_000_000)
         node._on_odom(msg)
         assert len(sent) == 1
         assert node._yaw_off is not None
@@ -324,15 +336,16 @@ def test_node_drops_sample_when_local_position_is_stale_even_if_gate_off():
         msg = Odometry()
         o = msg.pose.pose.orientation
         o.x, o.y, o.z, o.w = q
-        msg.header.stamp.sec, msg.header.stamp.nanosec = 1, 0
+        _stamp_odom(msg, node, seq_ns=0)
         node._on_odom(msg)
         assert sent == []
         # Fresh local_position: the next (newer-stamp) sample is published.
         node._lp_rx_ns = node.get_clock().now().nanoseconds
-        msg.header.stamp.nanosec = 1_000_000
+        _stamp_odom(msg, node, seq_ns=1_000_000)
         node._on_odom(msg)
         assert len(sent) == 1
-        assert sent[0].timestamp == 1_000_000
+        # timestamp is PX4 now extrapolated from LP receive time (~1_000_000).
+        assert sent[0].timestamp >= 1_000_000
     finally:
         node.destroy_node()
         if ctx_owner:
@@ -355,6 +368,7 @@ def test_node_first_alignment_waits_for_hover_above_align_max_abs_z():
         node._pub = type('P', (), {'publish': lambda self, m: sent.append(m)})()
         node._gate_on = False
         node._px4_ts_us = 1_000_000
+        node._lp_rx_ns = node.get_clock().now().nanoseconds
         node._px4_xy_valid = node._px4_z_valid = True
         node._px4_heading = 0.0
         k = [0]
@@ -362,7 +376,7 @@ def test_node_first_alignment_waits_for_hover_above_align_max_abs_z():
         def feed(z_up, x_ov=0.0):
             m = Odometry()
             k[0] += 1
-            m.header.stamp.sec, m.header.stamp.nanosec = 1, k[0] * 1_000_000
+            _stamp_odom(m, node, seq_ns=k[0] * 1_000_000)
             o = m.pose.pose.orientation
             o.x, o.y, o.z, o.w = q
             m.pose.pose.position.x = x_ov
@@ -471,6 +485,7 @@ def test_node_does_not_align_when_xy_invalid_even_with_publish_on_ground():
         sent = []
         node._pub = type('P', (), {'publish': lambda self, m: sent.append(m)})()
         node._px4_ts_us = 1_000_000
+        node._lp_rx_ns = node.get_clock().now().nanoseconds
         node._px4_pos = (0.0, 0.0, 0.0)
         node._px4_heading = 0.0
         node._px4_yaw_rate = 0.0
@@ -483,7 +498,7 @@ def test_node_does_not_align_when_xy_invalid_even_with_publish_on_ground():
         msg = Odometry()
         o = msg.pose.pose.orientation
         o.x, o.y, o.z, o.w = q
-        msg.header.stamp.sec, msg.header.stamp.nanosec = 1, 0
+        _stamp_odom(msg, node)
         node._on_odom(msg)
         assert sent == []
         assert node._yaw_off is None
@@ -518,6 +533,7 @@ def test_node_ev_origin_bootstrap_first_align_when_xy_invalid():
         node._pub = type('P', (), {'publish': lambda self, m: sent.append(m)})()
         node._gate_on = False
         node._px4_ts_us = 1_000_000
+        node._lp_rx_ns = node.get_clock().now().nanoseconds
         node._px4_pos = (0.0, 0.0, 0.0)
         node._px4_heading = 0.0
         node._px4_yaw_rate = 0.0
@@ -531,7 +547,7 @@ def test_node_ev_origin_bootstrap_first_align_when_xy_invalid():
         # PX4 heading is 0, so yaw_off is -90 deg (no longer forced to 0)
         # and translation puts the yaw-rotated sample at the origin.
         msg.pose.pose.position.x = 1.0
-        msg.header.stamp.sec, msg.header.stamp.nanosec = 1, 0
+        _stamp_odom(msg, node, seq_ns=0)
         node._on_odom(msg)
         assert node._ever_aligned is True
         expected_yaw_off = wrap_pi(0.0 - enu_yaw_to_ned_yaw(0.0))
@@ -544,11 +560,11 @@ def test_node_ev_origin_bootstrap_first_align_when_xy_invalid():
         assert abs(float(sent[0].position[1])) < 1e-6
         assert abs(float(sent[0].position[2])) < 1e-6
         # A later OV jump still cannot re-align without a valid PX4 position.
-        msg.header.stamp.nanosec = 2_000_000
+        _stamp_odom(msg, node, seq_ns=2_000_000)
         msg.pose.pose.position.x = 50.0
         node._on_odom(msg)
         assert node._yaw_off is None
-        msg.header.stamp.nanosec = 3_000_000
+        _stamp_odom(msg, node, seq_ns=3_000_000)
         msg.pose.pose.position.x = 50.1
         node._on_odom(msg)
         assert node._yaw_off is None
@@ -585,6 +601,7 @@ def test_node_ev_origin_bootstrap_yaw_from_settled_px4_heading():
         node._pub = type('P', (), {'publish': lambda self, m: sent.append(m)})()
         node._gate_on = False
         node._px4_ts_us = 1_000_000
+        node._lp_rx_ns = node.get_clock().now().nanoseconds
         node._px4_pos = (0.0, 0.0, 0.0)
         node._px4_heading = px4_heading
         node._px4_yaw_rate = 0.0
@@ -595,7 +612,7 @@ def test_node_ev_origin_bootstrap_yaw_from_settled_px4_heading():
         o = msg.pose.pose.orientation
         o.x, o.y, o.z, o.w = q
         msg.pose.pose.position.x = 1.0
-        msg.header.stamp.sec, msg.header.stamp.nanosec = 1, 0
+        _stamp_odom(msg, node)
         node._on_odom(msg)
         ov_ned_yaw = enu_yaw_to_ned_yaw(ov_enu_yaw)
         expected_yaw_off = wrap_pi(px4_heading - ov_ned_yaw)
@@ -636,6 +653,7 @@ def test_node_ev_origin_bootstrap_waits_until_heading_settled():
         node._pub = type('P', (), {'publish': lambda self, m: sent.append(m)})()
         node._gate_on = False
         node._px4_ts_us = 1_000_000
+        node._lp_rx_ns = node.get_clock().now().nanoseconds
         node._px4_pos = (0.0, 0.0, 0.0)
         node._px4_heading = math.radians(10.0)
         node._px4_yaw_rate = math.radians(20.0)
@@ -645,7 +663,7 @@ def test_node_ev_origin_bootstrap_waits_until_heading_settled():
         msg = Odometry()
         o = msg.pose.pose.orientation
         o.x, o.y, o.z, o.w = q
-        msg.header.stamp.sec, msg.header.stamp.nanosec = 1, 0
+        _stamp_odom(msg, node, seq_ns=0)
         node._on_odom(msg)
         assert sent == []
         assert node._yaw_off is None
@@ -653,18 +671,359 @@ def test_node_ev_origin_bootstrap_waits_until_heading_settled():
         # Finite heading, still too short.
         node._px4_yaw_rate = 0.0
         node._yaw_still_s = 1.0  # default align_min_still_s is 6 s
-        msg.header.stamp.nanosec = 1_000_000
+        _stamp_odom(msg, node, seq_ns=1_000_000)
         node._on_odom(msg)
         assert sent == []
         assert node._yaw_off is None
         # Non-finite heading, even after a long still window.
         node._px4_heading = float('nan')
         node._yaw_still_s = 10.0
-        msg.header.stamp.nanosec = 2_000_000
+        _stamp_odom(msg, node, seq_ns=2_000_000)
         node._on_odom(msg)
         assert sent == []
         assert node._yaw_off is None
         assert node._ever_aligned is False
+    finally:
+        node.destroy_node()
+        if ctx_owner:
+            rclpy.shutdown()
+
+
+# --- MAS-18 latent bugs (nightly 2026-12-08 / 2026-12-09) -----------------
+
+
+def test_node_first_align_rejects_stale_local_position():
+    """Stale vehicle_local_position must not become the stored first alignment."""
+    q = _q_yaw(0.0)
+    rclpy = pytest.importorskip('rclpy')
+    from nav_msgs.msg import Odometry
+    from drone_localization.vision_px4_bridge import VisionPx4Bridge
+
+    ctx_owner = not rclpy.ok()
+    if ctx_owner:
+        rclpy.init()
+    node = VisionPx4Bridge()
+    try:
+        sent = []
+        node._pub = type('P', (), {'publish': lambda self, m: sent.append(m)})()
+        node._gate_on = False
+        node._px4_ts_us = 1_000_000
+        # LP was valid but stalled > max_local_position_age_s (0.5 s).
+        node._lp_rx_ns = node.get_clock().now().nanoseconds - 2_000_000_000
+        node._px4_pos = (0.0, 0.0, -5.0)
+        node._px4_xy_valid = node._px4_z_valid = True
+        node._px4_heading = 0.0
+        node._px4_yaw_rate = 0.0
+        node._yaw_still_s = 10.0
+        msg = Odometry()
+        o = msg.pose.pose.orientation
+        o.x, o.y, o.z, o.w = q
+        msg.pose.pose.position.z = 5.0
+        _stamp_odom(msg, node)
+        node._on_odom(msg)
+        assert sent == []
+        assert node._yaw_off is None
+        assert node._ever_aligned is False
+        # Fresh LP: first alignment is taken.
+        node._lp_rx_ns = node.get_clock().now().nanoseconds
+        _stamp_odom(msg, node, seq_ns=1_000_000)
+        node._on_odom(msg)
+        assert node._yaw_off is not None
+        assert len(sent) == 1
+    finally:
+        node.destroy_node()
+        if ctx_owner:
+            rclpy.shutdown()
+
+
+def test_node_nan_heading_resets_yaw_stillness():
+    """A NaN heading interval must clear the stillness timer and yaw rate."""
+    rclpy = pytest.importorskip('rclpy')
+    from px4_msgs.msg import VehicleLocalPosition
+    from drone_localization.vision_px4_bridge import VisionPx4Bridge
+
+    ctx_owner = not rclpy.ok()
+    if ctx_owner:
+        rclpy.init()
+    node = VisionPx4Bridge()
+    try:
+        def lp(ts_s, heading_deg):
+            m = VehicleLocalPosition()
+            m.timestamp = int(ts_s * 1e6)
+            m.heading = math.radians(heading_deg)
+            m.xy_valid = m.z_valid = True
+            node._on_local_position(m)
+
+        for i in range(0, 11):
+            lp(i * 0.1, 0.0)
+        assert node._yaw_still_s == pytest.approx(1.0)
+        # 1 s of NaN headings: stillness and rate must reset.
+        for i in range(11, 21):
+            m = VehicleLocalPosition()
+            m.timestamp = int(i * 0.1 * 1e6)
+            m.heading = float('nan')
+            m.xy_valid = m.z_valid = True
+            node._on_local_position(m)
+        assert node._yaw_still_s == 0.0
+        assert node._px4_yaw_rate is None
+        # Two finite samples after NaN: still clock starts fresh, not 11 s.
+        lp(2.1, 0.0)
+        lp(2.2, 0.0)
+        assert node._yaw_still_s == pytest.approx(0.1)
+        assert node._yaw_still_s < 1.0
+    finally:
+        node.destroy_node()
+        if ctx_owner:
+            rclpy.shutdown()
+
+
+def test_node_px4_timestamp_reset_restarts_yaw_stillness():
+    """A PX4 timestamp going backwards must restart the stillness timeline."""
+    rclpy = pytest.importorskip('rclpy')
+    from px4_msgs.msg import VehicleLocalPosition
+    from drone_localization.vision_px4_bridge import VisionPx4Bridge
+
+    ctx_owner = not rclpy.ok()
+    if ctx_owner:
+        rclpy.init()
+    node = VisionPx4Bridge()
+    try:
+        def lp(ts_s, heading_deg):
+            m = VehicleLocalPosition()
+            m.timestamp = int(ts_s * 1e6)
+            m.heading = math.radians(heading_deg)
+            m.xy_valid = m.z_valid = True
+            node._on_local_position(m)
+
+        for i in range(0, 61):
+            lp(100.0 + i * 0.1, 0.0)
+        assert node._yaw_still_s == pytest.approx(6.0)
+        # SITL restart: timestamp jumps backwards.
+        lp(0.5, 0.0)
+        assert node._yaw_still_s == 0.0
+        assert node._px4_yaw_rate is None
+        lp(0.6, 0.0)
+        lp(0.7, 0.0)
+        assert node._yaw_still_s == pytest.approx(0.2)
+    finally:
+        node.destroy_node()
+        if ctx_owner:
+            rclpy.shutdown()
+
+
+def test_node_drops_ov_older_than_max_ov_age_s():
+    """OV samples older than max_ov_age_s are dropped, not stamped fresh."""
+    q = _q_yaw(0.0)
+    rclpy = pytest.importorskip('rclpy')
+    from nav_msgs.msg import Odometry
+    from drone_localization.vision_px4_bridge import VisionPx4Bridge
+
+    ctx_owner = not rclpy.ok()
+    if ctx_owner:
+        rclpy.init()
+    node = VisionPx4Bridge()
+    try:
+        assert node.get_parameter('max_ov_age_s').value == 0.5
+        sent = []
+        node._pub = type('P', (), {'publish': lambda self, m: sent.append(m)})()
+        node._gate_on = False
+        node._px4_ts_us = 1_000_000
+        node._lp_rx_ns = node.get_clock().now().nanoseconds
+        node._px4_pos = (0.0, 0.0, 0.0)
+        node._px4_xy_valid = node._px4_z_valid = True
+        node._px4_heading = 0.0
+        node._px4_yaw_rate = 0.0
+        node._yaw_still_s = 10.0
+        msg = Odometry()
+        o = msg.pose.pose.orientation
+        o.x, o.y, o.z, o.w = q
+        _stamp_odom(msg, node, age_s=2.1)
+        node._on_odom(msg)
+        assert sent == []
+        assert node._dropped_ov_age == 1
+        assert node._yaw_off is None
+    finally:
+        node.destroy_node()
+        if ctx_owner:
+            rclpy.shutdown()
+
+
+def test_node_ov_age_under_max_is_backdated():
+    """OV latency under max_ov_age_s is reflected in timestamp_sample."""
+    q = _q_yaw(0.0)
+    rclpy = pytest.importorskip('rclpy')
+    from nav_msgs.msg import Odometry
+    from drone_localization.vision_px4_bridge import VisionPx4Bridge
+
+    ctx_owner = not rclpy.ok()
+    if ctx_owner:
+        rclpy.init()
+    node = VisionPx4Bridge()
+    try:
+        sent = []
+        node._pub = type('P', (), {'publish': lambda self, m: sent.append(m)})()
+        node._gate_on = False
+        node._px4_ts_us = 5_000_000
+        node._lp_rx_ns = node.get_clock().now().nanoseconds
+        node._px4_pos = (0.0, 0.0, 0.0)
+        node._px4_xy_valid = node._px4_z_valid = True
+        node._px4_heading = 0.0
+        node._px4_yaw_rate = 0.0
+        node._yaw_still_s = 10.0
+        msg = Odometry()
+        o = msg.pose.pose.orientation
+        o.x, o.y, o.z, o.w = q
+        age_s = 0.3
+        _stamp_odom(msg, node, age_s=age_s)
+        node._on_odom(msg)
+        assert len(sent) == 1
+        delta_us = int(sent[0].timestamp) - int(sent[0].timestamp_sample)
+        assert delta_us == pytest.approx(age_s * 1e6, rel=0.05, abs=50_000)
+    finally:
+        node.destroy_node()
+        if ctx_owner:
+            rclpy.shutdown()
+
+
+def test_node_transport_dropout_keeps_alignment():
+    """A multi-second OV gap while moving must not clear alignment as a reset."""
+    q = _q_yaw(0.0)
+    rclpy = pytest.importorskip('rclpy')
+    from nav_msgs.msg import Odometry
+    from drone_localization.vision_px4_bridge import VisionPx4Bridge
+
+    ctx_owner = not rclpy.ok()
+    if ctx_owner:
+        rclpy.init()
+    node = VisionPx4Bridge()
+    try:
+        sent = []
+        node._pub = type('P', (), {'publish': lambda self, m: sent.append(m)})()
+        node._gate_on = False
+        node._px4_ts_us = 1_000_000
+        node._lp_rx_ns = node.get_clock().now().nanoseconds
+        node._px4_pos = (0.0, 0.0, -5.0)
+        node._px4_xy_valid = node._px4_z_valid = True
+        node._px4_heading = 0.0
+        node._px4_yaw_rate = 0.0
+        node._yaw_still_s = 10.0
+        msg = Odometry()
+        o = msg.pose.pose.orientation
+        o.x, o.y, o.z, o.w = q
+        msg.pose.pose.position.z = 5.0
+        _stamp_odom(msg, node, seq_ns=0)
+        node._on_odom(msg)
+        assert node._yaw_off is not None
+        aligned_yaw = node._yaw_off
+        # 3 s dropout at 2 m/s -> 6 m step (> align_reset_jump_m 5) but
+        # within jump_m + max_speed*dt (5 + 15*3).
+        msg.pose.pose.position.x = 6.0
+        _stamp_odom(msg, node, seq_ns=3_000_000_000)
+        node._lp_rx_ns = node.get_clock().now().nanoseconds
+        node._on_odom(msg)
+        assert node._yaw_off == aligned_yaw
+        assert node._translation is not None
+        assert len(sent) == 2
+    finally:
+        node.destroy_node()
+        if ctx_owner:
+            rclpy.shutdown()
+
+
+def test_node_true_ov_teleport_still_clears_alignment():
+    """A tens-of-metres OV jump still clears alignment (true VIO reset)."""
+    q = _q_yaw(0.0)
+    rclpy = pytest.importorskip('rclpy')
+    from nav_msgs.msg import Odometry
+    from drone_localization.vision_px4_bridge import VisionPx4Bridge
+
+    ctx_owner = not rclpy.ok()
+    if ctx_owner:
+        rclpy.init()
+    node = VisionPx4Bridge()
+    try:
+        sent = []
+        node._pub = type('P', (), {'publish': lambda self, m: sent.append(m)})()
+        node._gate_on = False
+        node._px4_ts_us = 1_000_000
+        node._lp_rx_ns = node.get_clock().now().nanoseconds
+        node._px4_pos = (0.0, 0.0, -5.0)
+        node._px4_xy_valid = node._px4_z_valid = True
+        node._px4_heading = 0.0
+        node._px4_yaw_rate = 0.0
+        node._yaw_still_s = 10.0
+        msg = Odometry()
+        o = msg.pose.pose.orientation
+        o.x, o.y, o.z, o.w = q
+        msg.pose.pose.position.z = 5.0
+        _stamp_odom(msg, node, seq_ns=0)
+        node._on_odom(msg)
+        assert node._yaw_off is not None
+        msg.pose.pose.position.x = 50.0
+        _stamp_odom(msg, node, seq_ns=10_000_000)
+        node._on_odom(msg)
+        assert node._yaw_off is None
+    finally:
+        node.destroy_node()
+        if ctx_owner:
+            rclpy.shutdown()
+
+
+def test_node_timestamp_sample_tracks_local_position_age():
+    """timestamp_sample uses PX4 time extrapolated by LP receive age."""
+    q = _q_yaw(0.0)
+    rclpy = pytest.importorskip('rclpy')
+    from nav_msgs.msg import Odometry
+    from drone_localization.vision_px4_bridge import VisionPx4Bridge
+
+    ctx_owner = not rclpy.ok()
+    if ctx_owner:
+        rclpy.init()
+    node = VisionPx4Bridge()
+    try:
+        sent = []
+        node._pub = type('P', (), {'publish': lambda self, m: sent.append(m)})()
+        node._gate_on = False
+        node._px4_ts_us = 10_000_000
+        # LP arrived 400 ms ago (under the 0.5 s drop limit).
+        node._lp_rx_ns = node.get_clock().now().nanoseconds - 400_000_000
+        node._px4_pos = (0.0, 0.0, 0.0)
+        node._px4_xy_valid = node._px4_z_valid = True
+        node._px4_heading = 0.0
+        node._px4_yaw_rate = 0.0
+        node._yaw_still_s = 10.0
+        msg = Odometry()
+        o = msg.pose.pose.orientation
+        o.x, o.y, o.z, o.w = q
+        _stamp_odom(msg, node, age_s=0.0)
+        node._on_odom(msg)
+        assert len(sent) == 1
+        # Extrapolated PX4 now ≈ 10_000_000 + 400_000 µs.
+        assert sent[0].timestamp == pytest.approx(10_400_000, abs=50_000)
+        assert sent[0].timestamp_sample == pytest.approx(
+            sent[0].timestamp, abs=50_000)
+    finally:
+        node.destroy_node()
+        if ctx_owner:
+            rclpy.shutdown()
+
+
+def test_node_accepts_int_overrides_for_align_float_params():
+    """align_max_yaw_rate_deg_s:=5 and align_min_still_s:=6 must not raise."""
+    rclpy = pytest.importorskip('rclpy')
+    from rclpy.parameter import Parameter
+    from drone_localization.vision_px4_bridge import VisionPx4Bridge
+
+    ctx_owner = not rclpy.ok()
+    if ctx_owner:
+        rclpy.init()
+    node = VisionPx4Bridge(parameter_overrides=[
+        Parameter('align_max_yaw_rate_deg_s', value=5),
+        Parameter('align_min_still_s', value=6),
+    ])
+    try:
+        assert node._align_min_still_s == 6.0
+        assert node._align_max_yaw_rate == pytest.approx(math.radians(5.0))
     finally:
         node.destroy_node()
         if ctx_owner:

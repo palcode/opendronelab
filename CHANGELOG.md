@@ -12,6 +12,15 @@ flight-certified**.
 
 ### Fixed
 
+- **Vision-bridge latent bugs from Hacker's nightly reports (2026-12-08 / 2026-12-09, MAS-18).** Default GPS path (`EKF2_EV_CTRL=0`) unchanged; no gate/threshold or OpenVINS config changes.
+  - `_try_align` rejects a stale `vehicle_local_position` using the same `max_local_position_age_s` as the publish / ODL-130 drop, so a stalled LP cannot become the stored first in-air alignment.
+  - A NaN/unknown heading resets the yaw-rate history and stillness timer; a PX4 timestamp going backwards restarts the stillness timeline (SITL restart with the bridge up).
+  - OpenVINS samples older than new `max_ov_age_s` (default 0.5 s; `<= 0` disables) are dropped instead of being stamped as fresh; only negative ages or samples before `/clock` is flowing clamp to age 0.
+  - Jump/reset check allows `align_reset_jump_m + max_speed_mps * dt` so a transport dropout while moving is not treated as a VIO reset (true tens-of-metres teleports still clear). Design: use the existing gate `max_speed_mps` allowance rather than OV-reported speed.
+  - `timestamp` / `timestamp_sample` use PX4 time extrapolated as `_px4_ts_us + (now - _lp_rx_ns)` so stamps stay monotonic between LP samples.
+  - `align_max_yaw_rate_deg_s` and `align_min_still_s` accept int CLI overrides (`dynamic_typing`); six mypy Optional-narrowing errors in `_try_align` fixed.
+- **`build-workspace.sh` pin stamp survives a plain rerun (ODL-124 follow-up).** A checkout/move writes `install/.px4_msgs_needs_rebuild`; VERIFY_ONLY and normal runs stay fail-closed until a successful rebuild clears the marker, so a second run cannot record the pin stamp for an install built from the old commit.
+
 - **EV origin bootstrap yaw follows a settled PX4 heading (ODL-146 follow-up).** The opt-in `ev_origin_bootstrap` path (default still `false`) no longer sets `yaw_off = 0` and return before the yaw-settle gate. When bootstrapping, `yaw_off` is taken from the PX4 heading whenever it is finite and has settled under the same stillness/rate rules as a normal first take, even if `xy_valid` is false, so a non-zero OpenVINS start yaw is rotated into the PX4 heading. If the heading is missing, non-finite, or not settled, the node does not align yet. Translation still puts the current OpenVINS sample at the origin (PX4 position is not used while xy is invalid). Re-align after an OV jump still needs a valid PX4 position. The GPS-default path is unchanged.
 
 - **SITL GPS-default EKF params forced every `launch-sitl.sh` boot.** `parameters.bson` can hold leftover `EKF2_EV_CTRL=7` / `EKF2_GPS_CTRL=0` from an EV-only session. `launch-sitl.sh` now always forwards `PX4_PARAM_EKF2_EV_CTRL=0` and `PX4_PARAM_EKF2_GPS_CTRL=7` (overridable for EV tests), the same `PX4_PARAM_*` overlay used for `CAL_MAG0_*OFF`. `PX4_PARAM_EKF2_HGT_REF` and `PX4_PARAM_EKF2_EV_DELAY` stay optional. The bson file is not deleted; the overlay makes those two leftover keys moot on the next launch.

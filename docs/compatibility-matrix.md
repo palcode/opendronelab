@@ -92,7 +92,7 @@ This matrix pins the exact software versions for the OpenDroneLab development en
 
 **Notes:**
 - Agent clone command: `git clone -b v2.4.3 https://github.com/eProsima/Micro-XRCE-DDS-Agent.git`
-- px4_msgs: `scripts/build-workspace.sh` clones release/1.17 and checks out the pinned commit (`PX4_MSGS_COMMIT`), and verifies the pin on every run. A checkout or link on this run with a stamp-less existing install fails closed (rebuild required). If the source is the symlink from `/data/ros2_deps/px4_msgs`, that checkout also changes the shared clone.
+- px4_msgs: `scripts/build-workspace.sh` clones release/1.17 and checks out the pinned commit (`PX4_MSGS_COMMIT`), and verifies the pin on every run. A checkout or link writes `install/.px4_msgs_needs_rebuild` and fails closed until a successful rebuild (the marker survives a plain rerun so the pin stamp cannot be recorded for an install built from the previous commit). If the source is the symlink from `/data/ros2_deps/px4_msgs`, that checkout also changes the shared clone.
 - For ROS 2 Humble (Ubuntu 22.04), use Micro XRCE-DDS Agent v2.4.2
 - Client runs on PX4 SITL (UDP port 8888 by default), agent runs in container
 - Message definitions in px4_msgs must match PX4 firmware version (use release/1.17 for PX4 v1.17.0)
